@@ -29,6 +29,11 @@ This Omeka S module is designed to facilitate the upload and management of learn
     *   Locate "Learning Objects Adapter" in the list of available modules and click the "Install" button.
 4.  **Configure the Module**: After installation, you may need to configure the module settings under "Modules" -> "Learning Objects Adapter" -> "Configure" to activate the module.
 
+## Requirements
+
+- Omeka S 4.x
+- PHP 8.2+
+
 ## Coverage
 
 Run `make test-coverage` with PCOV or Xdebug enabled. CI measures `Module.php` and all PHP files in `src/`, requires at least 90% line coverage, and uploads the Clover report to Codecov using GitHub OIDC. Codecov requires 90% for both project and patch coverage.
