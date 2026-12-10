@@ -15,7 +15,7 @@ class LearningObjectFactory implements FactoryInterface
      * @param array|null $options
      * @return LearningObject
      */
-    public function __invoke(ContainerInterface $container, $requestedName, array $options = null)
+    public function __invoke(ContainerInterface $container, $requestedName, ?array $options = null)
     {
         return new LearningObject(
             $container->get('Omeka\File\Uploader'),
