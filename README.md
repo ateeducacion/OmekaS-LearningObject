@@ -34,6 +34,10 @@ This Omeka S module is designed to facilitate the upload and management of learn
 - Omeka S 4.x
 - PHP 8.2+
 
+> Omeka S checks `omeka_version_constraint` when it discovers a module, but it does
+> not check the module's PHP requirement when installing from a ZIP. Upgrade PHP
+> before installing or activating this module.
+
 ## Coverage
 
 Run `make test-coverage` with PCOV or Xdebug enabled. CI measures `Module.php` and all PHP files in `src/`, requires at least 90% line coverage, and uploads the Clover report to Codecov using GitHub OIDC. Codecov requires 90% for both project and patch coverage.
