@@ -132,8 +132,13 @@ class LearningObject implements IngesterInterface
                 return;
             }
 
-            $filename = basename(parse_url($url, PHP_URL_PATH) ?? '') ?: 'package.zip';
-            if (!$this->acceptsFilename(rawurldecode($filename), $errorStore)) {
+            // An explicit o:source names packages served from endpoints such as download.php?id=1.
+            $source = $data['o:source'] ?? null;
+            $filename = is_string($source) && $source !== ''
+                ? basename($source)
+                : basename(rawurldecode((string) parse_url($url, PHP_URL_PATH)));
+            $filename = $filename ?: 'package.zip';
+            if (!$this->acceptsFilename($filename, $errorStore)) {
                 return;
             }
             $tempFile = $this->downloader->download($url, $errorStore);

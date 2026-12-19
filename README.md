@@ -27,7 +27,8 @@ Existing eXeLearning media remain viewable without reimporting them.
 
 ## Importing packages by URL
 
-CLI commands and background jobs can pass this media entry in an item's `o:media` array.
+Any caller allowed to create media, including REST API clients, CLI commands and
+background jobs, can pass this media entry in an item's `o:media` array.
 
 ```json
 {
@@ -38,9 +39,14 @@ CLI commands and background jobs can pass this media entry in an item's `o:media
 
 Use an absolute HTTP or HTTPS URL without embedded credentials. Omit `file_index`.
 Omeka downloads the package and applies the same package checks as for uploads.
-The default source is the
-filename without the query string. Set `o:source` explicitly to override it.
-The importing command remains responsible for scheduling and size limits.
+The stored source and the filename check use `o:source` when it is set, otherwise
+the decoded URL path without the query string, so set `o:source` when the URL is
+an endpoint such as `download.php?id=1`.
+
+The server fetches the URL itself, so it can reach any host the server can reach,
+internal ones included, as Omeka's core `url` ingester does. Restrict who can
+create media accordingly. The importing command remains responsible for
+scheduling and size limits.
 
 ## Installation
 
