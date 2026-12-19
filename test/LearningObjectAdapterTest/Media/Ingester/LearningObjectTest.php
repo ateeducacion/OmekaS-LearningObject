@@ -129,6 +129,56 @@ class LearningObjectTest extends TestCase
         $this->assertSame([], $this->errorStore->getErrors());
     }
 
+    public function testExplicitSourceClassifiesElpFromExtensionlessUrl(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidElpZip($path);
+        $this->request->method('getContent')->willReturn([
+            'ingest_url' => 'https://example.org/download.php?id=1',
+            'o:source' => 'course.elp',
+        ]);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->expects($this->never())->method('isValidScormPackage');
+        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn(['title' => 'Course']);
+        $this->media->expects($this->once())->method('setData')->with($this->callback(
+            fn ($data) => $data['learning_object_data']['type'] === 'eXeLearning'
+        ));
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertSame([], $this->errorStore->getErrors());
+    }
+
+    public function testUrlPathIsDecodedForSourceName(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/my%20course.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn([]);
+        $this->media->expects($this->once())->method('setSource')->with('my course.zip');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+    }
+
+    public function testNonZipDownloadIsRejectedAndDeleted(): void
+    {
+        $path = $this->tempDir . '/download';
+        file_put_contents($path, '<html>not a package</html>');
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+
+        try {
+            $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+            $this->fail('Expected ValidationException');
+        } catch (ValidationException $e) {
+            $this->assertFileDoesNotExist($path);
+        }
+    }
+
     public function testRejectsLocalUrlBeforeDownload(): void
     {
         $this->request->method('getContent')->willReturn(['ingest_url' => 'file:///tmp/course.zip']);

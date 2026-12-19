@@ -125,11 +125,19 @@ class LearningObject implements IngesterInterface
                 || !in_array(strtolower(parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)
                 || parse_url($url, PHP_URL_USER) !== null
             ) {
-                $errorStore->addError('ingest_url', 'Provide an HTTP(S) URL without credentials or a file index.');
+                $errorStore->addError(
+                    'ingest_url',
+                    'Provide an HTTP(S) URL without credentials or a file index.' // @translate
+                );
                 return;
             }
 
-            $filename = basename(parse_url($url, PHP_URL_PATH) ?? '') ?: 'package.zip';
+            // An explicit o:source names packages served from endpoints such as download.php?id=1.
+            $source = $data['o:source'] ?? null;
+            $filename = is_string($source) && $source !== ''
+                ? basename($source)
+                : basename(rawurldecode((string) parse_url($url, PHP_URL_PATH)));
+            $filename = $filename ?: 'package.zip';
             $tempFile = $this->downloader->download($url, $errorStore);
             if (!$tempFile) {
                 return;
