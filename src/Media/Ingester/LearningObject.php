@@ -65,7 +65,7 @@ class LearningObject implements IngesterInterface
      */
     public function getLabel()
     {
-        return 'Learning Object (Zip)';
+        return 'Learning Object (Zip)'; // @translate
     }
 
     /**
@@ -85,7 +85,7 @@ class LearningObject implements IngesterInterface
      */
     public function getFileExtensions()
     {
-        return ['zip', 'elp'];
+        return ['zip'];
     }
     /**
      * Get the ingester's allowed media types.
@@ -125,11 +125,17 @@ class LearningObject implements IngesterInterface
                 || !in_array(strtolower(parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)
                 || parse_url($url, PHP_URL_USER) !== null
             ) {
-                $errorStore->addError('ingest_url', 'Provide an HTTP(S) URL without credentials or a file index.');
+                $errorStore->addError(
+                    'ingest_url',
+                    'Provide an HTTP(S) URL without credentials or a file index.' // @translate
+                );
                 return;
             }
 
             $filename = basename(parse_url($url, PHP_URL_PATH) ?? '') ?: 'package.zip';
+            if (!$this->acceptsFilename(rawurldecode($filename), $errorStore)) {
+                return;
+            }
             $tempFile = $this->downloader->download($url, $errorStore);
             if (!$tempFile) {
                 return;
@@ -165,6 +171,9 @@ class LearningObject implements IngesterInterface
         }
 
         $file = $fileData['file'][$index];
+        if (!$this->acceptsFilename($file['name'], $errorStore)) {
+            return;
+        }
         $this->validateMediaType($file['tmp_name']);
         $tempFile = $this->uploader->upload($file, $errorStore);
         if ($tempFile) {
@@ -172,12 +181,24 @@ class LearningObject implements IngesterInterface
         }
     }
 
+    private function acceptsFilename(string $filename, ErrorStore $errorStore): bool
+    {
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if (in_array($extension, ['elp', 'elpx'], true)) {
+            $errorStore->addError(
+                'elp',
+                'Open this project in eXeLearning 4.x and export it as a SCORM ZIP before importing it.' // @translate
+            );
+            return false;
+        }
+        return true;
+    }
+
     private function validateMediaType(string $path): void
     {
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
         if (!in_array($finfo->file($path), $this->getMediaTypes(), true)) {
-            throw new \Omeka\Api\Exception\ValidationException('Formato de archivo inválido.'.
-                ' Solo se permiten archivos zip o elp.');
+            throw new \Omeka\Api\Exception\ValidationException('Only SCORM ZIP files are supported.'); // @translate
         }
     }
 
@@ -189,50 +210,7 @@ class LearningObject implements IngesterInterface
         string $filename
     ): void {
         $data = $request->getContent();
-        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-        $isExeLearning3 = false;
-        // Si es .elp, analizar su contenido
-        if ($extension === 'elp') {
-            $zipPath = $tempFile->getTempPath();
-            $zip = new \ZipArchive();
-            if ($zip->open($zipPath) === true) {
-                $hasContentXml = false;
-                $hasIndexHtml = false;
-                $hasContentV3Xml = false;
-                for ($i = 0; $i < $zip->numFiles; $i++) {
-                    $name = $zip->getNameIndex($i);
-                    if ($name === 'content.xml') {
-                        $hasContentXml = true;
-                    }
-                    if ($name === 'index.html') {
-                        $hasIndexHtml = true;
-                    }
-                    if ($name === 'contentv3.xml') {
-                        $hasContentV3Xml = true;
-                    }
-                }
-                $zip->close();
-                if ($hasContentXml && $hasIndexHtml) {
-                    // eXe 3.x: tratar como SCORM-like
-                    $isExeLearning3 = true;
-                } elseif ($hasContentV3Xml && !$hasIndexHtml) {
-                    $errorStore->addError('elp', 'El archivo eXeLearning (.elp) es de una versión antigua (2.x) y'.
-                        ' no puede visualizarse directamente.\nAbra el paquete con eXeLearning 3.x y expórtelo'.
-                        ' de nuevo para actualizarlo.');
-                    return;
-                } else {
-                    $errorStore->addError('elp', 'El archivo .elp no tiene la estructura esperada'.
-                        ' para eXeLearning 3.x.');
-                    return;
-                }
-            } else {
-                $errorStore->addError('elp', 'No se pudo abrir el archivo .elp como ZIP.');
-                return;
-            }
-        }
-
-        // Validar SCORM o eXe 3.x
-        if (!$isExeLearning3 && !$this->ScormPackageManager->isValidScormPackage($tempFile, $errorStore)) {
+        if (!$this->ScormPackageManager->isValidScormPackage($tempFile, $errorStore)) {
             return;
         }
 
@@ -243,16 +221,10 @@ class LearningObject implements IngesterInterface
         }
 
         $scormInfo = $this->ScormPackageManager->getScormInfo($extractedPath);
-        // Si es eXeLearning 3.x, forzar el entry_point a index.html
-        if ($isExeLearning3) {
-            $scormInfo['entry_point'] = 'index.html';
-            $scormInfo['title'] = $scormInfo['title'] ?: 'eXeLearning 3.x';
-        }
-
         $media->setData([
             'learning_object' => true,
             'learning_object_data' => [
-                'type' => ($extension === 'elp') ? 'eXeLearning' : 'SCORM',
+                'type' => 'SCORM',
                 'extraction_path' => $extractionDir,
                 'scorm_info' => $scormInfo ?: [],
             ],
@@ -282,12 +254,12 @@ class LearningObject implements IngesterInterface
         $fileInput = new File('file[__index__]');
         $fileInput->setOptions([
             'label' => 'Learning Object Zip File', // @translate
-            'info' => 'Upload a learning object zip file. Only ZIP files are allowed.', // @translate
+            'info' => 'Upload a SCORM ZIP file.', // @translate
         ])
         ->setAttributes([
             'enctype' => 'multipart/form-data',
             'required' => true,
-            //'accept' => application/zip',
+            'accept' => '.zip',
             'class' => 'media-file-input',
             'data-info-template' => $infoTemplate,
             

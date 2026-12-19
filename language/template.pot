@@ -1,18 +1,23 @@
-#, fuzzy
 msgid ""
-msgstr ""
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=UTF-8\n"
-"Content-Transfer-Encoding: 8bit\n"
+msgstr "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
 
-#: src\Media\Ingester\LearningObject.php:75
+msgid "Open this project in eXeLearning 4.x and export it as a SCORM ZIP before importing it."
+msgstr ""
+
+msgid "Upload a SCORM ZIP file."
+msgstr ""
+
+msgid "Learning Object Zip File"
+msgstr ""
+
 msgid "Ingest a learning object zip file by uploading it."
-msgstr "Introduce el archivo del REA"
-
-#: src\Media\Ingester\LearningObject.php:241
-msgid "Fichero REA"
 msgstr ""
 
-#: src\Media\Ingester\LearningObject.php:242
-msgid "Upload a learning object zip file. Only ZIP files are allowed."
-msgstr "Subir REA"
+msgid "Learning Object (Zip)"
+msgstr ""
+
+msgid "Only SCORM ZIP files are supported."
+msgstr ""
+
+msgid "Provide an HTTP(S) URL without credentials or a file index."
+msgstr ""
