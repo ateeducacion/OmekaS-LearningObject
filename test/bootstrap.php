@@ -9,6 +9,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 // Load mock Omeka classes for testing
 require_once __DIR__ . '/Support/Omeka/File/Store/StoreInterface.php';
 require_once __DIR__ . '/Support/Omeka/File/Uploader.php';
+require_once __DIR__ . '/Support/Omeka/File/Downloader.php';
 require_once __DIR__ . '/Support/Omeka/File/TempFile.php';
 require_once __DIR__ . '/Support/Omeka/Module/AbstractModule.php';
 require_once __DIR__ . '/Support/Omeka/Mvc/Controller/Plugin/Messenger.php';

@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\MockObject\MockObject;
 use LearningObjectAdapter\Media\Ingester\LearningObject;
 use LearningObjectAdapter\Service\ScormPackageManager;
+use Omeka\File\Downloader;
 use Omeka\File\Uploader;
 use Omeka\Api\Manager;
 use Omeka\Job\Dispatcher;
@@ -20,6 +21,7 @@ use Omeka\Api\Exception\ValidationException;
 class LearningObjectTest extends TestCase
 {
     private LearningObject $ingester;
+    private MockObject $downloader;
     private MockObject $uploader;
     private MockObject $apiManager;
     private MockObject $dispatcher;
@@ -36,11 +38,13 @@ class LearningObjectTest extends TestCase
         $this->dispatcher = $this->createMock(Dispatcher::class);
         $this->scormPackageManager = $this->createMock(ScormPackageManager::class);
         
+        $this->downloader = $this->createMock(Downloader::class);
         $this->ingester = new LearningObject(
             $this->uploader,
             $this->apiManager,
             $this->dispatcher,
-            $this->scormPackageManager
+            $this->scormPackageManager,
+            $this->downloader
         );
         
         $this->media = $this->createMock(Media::class);
@@ -99,6 +103,30 @@ class LearningObjectTest extends TestCase
         $mediaTypes = $this->ingester->getMediaTypes();
         $expected = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
         $this->assertEquals($expected, $mediaTypes);
+    }
+
+    public function testIngestScormFromUrlWithoutUpload(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $url = 'https://example.org/files/course.zip?key=temporary';
+        $this->request->method('getContent')->willReturn(['ingest_url' => $url]);
+        $this->request->method('getFileData')->willReturn([]);
+        $this->uploader->expects($this->never())->method('upload');
+        $file = $this->createMock(TempFile::class);
+        $file->method('getTempPath')->willReturn($path);
+        $file->expects($this->once())->method('setSourceName')->with('course.zip')->willReturnSelf();
+        $file->expects($this->once())->method('mediaIngestFile');
+        $this->downloader->expects($this->once())->method('download')->with($url, $this->errorStore)
+            ->willReturn($file);
+        $this->scormPackageManager->expects($this->once())->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->expects($this->once())->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn(['entry_point' => 'index.html']);
+        $this->media->expects($this->once())->method('setSource')->with('course.zip');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertSame([], $this->errorStore->getErrors());
     }
 
     public function testIngestWithNoFiles(): void
