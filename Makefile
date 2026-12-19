@@ -94,12 +94,12 @@ generate-pot:
 	find . -path ./vendor -prune -o \( -name '*.php' -o -name '*.phtml' \) -print \
 	| xargs xgettext \
 	    --language=PHP \
-	    --from-code=utf-8 \
+	    --from-code=utf-8 --force-po \
 	    --keyword=translate \
 	    --keyword=translatePlural:1,2 \
 	    --output=language/xgettext.pot
 	@echo "Extracting strings marked with // @translate..."
-	"vendor/zerocrates/extract-tagged-strings/extract-tagged-strings.php" > language/tagged.pot
+	php "vendor/zerocrates/extract-tagged-strings/extract-tagged-strings.php" > language/tagged.pot
 	@echo "Merging xgettext.pot and tagged.pot into template.pot..."
 	msgcat language/xgettext.pot language/tagged.pot --use-first -o language/template.pot
 	@rm -f language/xgettext.pot language/tagged.pot

@@ -1,23 +1,40 @@
 msgid ""
-msgstr "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nLanguage: es\n"
+msgstr ""
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-19 13:00+0000\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
 
-msgid "Open this project in eXeLearning 4.x and export it as a SCORM ZIP before importing it."
-msgstr "Abra este proyecto en eXeLearning 4.x y expórtelo como ZIP SCORM antes de importarlo."
-
-msgid "Upload a SCORM ZIP file."
-msgstr "Suba un archivo ZIP SCORM."
-
-msgid "Learning Object Zip File"
-msgstr "Archivo ZIP del objeto de aprendizaje"
-
-msgid "Ingest a learning object zip file by uploading it."
-msgstr "Incorpore un objeto de aprendizaje subiendo un archivo ZIP."
-
+#: src/Media/Ingester/LearningObject.php:68
 msgid "Learning Object (Zip)"
 msgstr "Objeto de aprendizaje (ZIP)"
 
+#: src/Media/Ingester/LearningObject.php:78
+msgid "Ingest a SCORM ZIP package by upload or URL."
+msgstr "Incorpore un paquete ZIP SCORM subiéndolo o desde una URL."
+
+#: src/Media/Ingester/LearningObject.php:130
+msgid "Provide an HTTP(S) URL without credentials or a file index."
+msgstr "Indique una URL HTTP(S) sin credenciales ni índice de archivo."
+
+#: src/Media/Ingester/LearningObject.php:203
+msgid ""
+"Open this project in eXeLearning 4.x and export it as a SCORM ZIP before "
+"importing it."
+msgstr ""
+"Abra este proyecto en eXeLearning 4.x y expórtelo como ZIP SCORM antes de "
+"importarlo."
+
+#: src/Media/Ingester/LearningObject.php:226
 msgid "Only SCORM ZIP files are supported."
 msgstr "Solo se admiten archivos ZIP SCORM."
 
-msgid "Provide an HTTP(S) URL without credentials or a file index."
-msgstr "Indique una URL HTTP(S) sin credenciales ni índice de archivo."
+#: src/Media/Ingester/LearningObject.php:284
+msgid "Learning Object Zip File"
+msgstr "Archivo ZIP del objeto de aprendizaje"
+
+#: src/Media/Ingester/LearningObject.php:285
+msgid "Upload a SCORM ZIP file."
+msgstr "Suba un archivo ZIP SCORM."
