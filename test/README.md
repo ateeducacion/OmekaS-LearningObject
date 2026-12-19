@@ -41,7 +41,7 @@ test/
 ### Media/Ingester/LearningObjectTest.php
 - Tests ingester metadata (label, description, file extensions)
 - Tests file upload validation
-- Tests SCORM and eXeLearning package processing
+- Tests SCORM ingestion and rejection of eXeLearning projects
 - Tests form generation
 - Tests error handling for invalid files
 
@@ -130,7 +130,7 @@ cd test
 ### File Upload Handling
 1. **Valid Files**: Tests successful upload and processing
 2. **Invalid Types**: Tests rejection of non-zip files
-3. **eXeLearning Support**: Tests both SCORM and eXeLearning formats
+3. **eXeLearning Support**: Tests migration guidance and rendering of existing eXeLearning media
 4. **Error Handling**: Tests proper error reporting
 
 ## Debugging Tests

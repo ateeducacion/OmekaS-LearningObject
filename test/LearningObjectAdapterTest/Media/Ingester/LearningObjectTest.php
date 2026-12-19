@@ -83,13 +83,13 @@ class LearningObjectTest extends TestCase
     public function testGetDescription(): void
     {
         $description = $this->ingester->getDescription();
-        $this->assertEquals('Ingest a learning object zip file by uploading it.', $description);
+        $this->assertEquals('Ingest a SCORM ZIP package by upload or URL.', $description);
     }
 
     public function testGetFileExtensions(): void
     {
         $extensions = $this->ingester->getFileExtensions();
-        $this->assertEquals(['zip', 'elp'], $extensions);
+        $this->assertEquals(['zip'], $extensions);
     }
 
     public function testGetRenderer(): void
@@ -129,25 +129,17 @@ class LearningObjectTest extends TestCase
         $this->assertSame([], $this->errorStore->getErrors());
     }
 
-    public function testExplicitSourceClassifiesElpFromExtensionlessUrl(): void
+    public function testExplicitElpSourceIsRejectedBeforeDownloading(): void
     {
-        $path = $this->tempDir . '/download';
-        $this->createValidElpZip($path);
         $this->request->method('getContent')->willReturn([
             'ingest_url' => 'https://example.org/download.php?id=1',
             'o:source' => 'course.elp',
         ]);
-        $this->downloader->method('download')->willReturn(new TempFile($path));
-        $this->scormPackageManager->expects($this->never())->method('isValidScormPackage');
-        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir);
-        $this->scormPackageManager->method('getScormInfo')->willReturn(['title' => 'Course']);
-        $this->media->expects($this->once())->method('setData')->with($this->callback(
-            fn ($data) => $data['learning_object_data']['type'] === 'eXeLearning'
-        ));
+        $this->downloader->expects($this->never())->method('download');
 
         $this->ingester->ingest($this->media, $this->request, $this->errorStore);
 
-        $this->assertSame([], $this->errorStore->getErrors());
+        $this->assertMigrationAdvice();
     }
 
     public function testUrlPathIsDecodedForSourceName(): void
@@ -199,18 +191,46 @@ class LearningObjectTest extends TestCase
         $this->ingester->ingest($this->media, $this->request, $this->errorStore);
     }
 
-    public function testInvalidDownloadedElpIsDeleted(): void
+    public function testRejectsElpUrlBeforeDownloading(): void
+    {
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/old.ELP?v=1']);
+        $this->downloader->expects($this->never())->method('download');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertMigrationAdvice();
+    }
+
+    public function testRejectedScormDownloadIsDeleted(): void
     {
         $path = $this->tempDir . '/download';
-        $this->createInvalidElpZip($path);
-        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/old.elp?v=1']);
+        $this->createValidElpZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/renamed.zip']);
         $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->expects($this->once())->method('isValidScormPackage')->willReturn(false);
         $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
 
         $this->ingester->ingest($this->media, $this->request, $this->errorStore);
 
-        $this->assertArrayHasKey('elp', $this->errorStore->getErrors());
         $this->assertFileDoesNotExist($path);
+        // A renamed eXeLearning project still gets the migration advice.
+        $this->assertMigrationAdvice();
+    }
+
+    public function testScormFailureWithoutExeContentGetsNoMigrationAdvice(): void
+    {
+        $path = $this->tempDir . '/download';
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('index.html', '<html></html>');
+        $zip->close();
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/site.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(false);
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayNotHasKey('elp', $this->errorStore->getErrors());
     }
 
     public function testIngestWithNoFiles(): void
@@ -336,94 +356,29 @@ class LearningObjectTest extends TestCase
 
         $this->assertFalse($this->errorStore->hasErrors());
     }
-    public function testIngestWithValidElpFile(): void
+    public function testRejectsExeProjectsBeforeUpload(): void
     {
-        // Create a valid eXeLearning file
-        $elpPath = $this->tempDir . '/valid_exe.elp';
-        $this->createValidElpZip($elpPath);
-        
-        // Ensure the file exists before getting its size
-        if (!file_exists($elpPath)) {
-            $this->markTestSkipped('Could not create test elp file');
+        $path = $this->tempDir . '/project';
+        $this->createValidElpZip($path);
+        $this->uploader->expects($this->never())->method('upload');
+        $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
+        foreach (['course.elp', 'course.elpx'] as $name) {
+            $this->errorStore = new ErrorStore();
+            $request = new Request();
+            $request->setContent(['file_index' => 0]);
+            $request->setFileData(['file' => [['name' => $name, 'tmp_name' => $path]]]);
+            $this->ingester->ingest($this->media, $request, $this->errorStore);
+            $this->assertMigrationAdvice();
         }
-        
-        clearstatcache(true, $elpPath); // Clear cache before getting filesize
-        $fileSize = filesize($elpPath);
-
-        $fileData = [
-            'file' => [
-                0 => [
-                    'name' => 'valid_exe.elp',
-                    'tmp_name' => $elpPath,
-                    'type' => 'application/zip',
-                    'size' => $fileSize,
-                    'error' => UPLOAD_ERR_OK
-                ]
-            ]
-        ];
-
-        $tempFile = $this->createMock(TempFile::class);
-        $tempFile->method('getTempPath')->willReturn($elpPath);
-
-        $this->request->method('getContent')->willReturn(['file_index' => 0]);
-        $this->request->method('getFileData')->willReturn($fileData);
-
-        $this->uploader->method('upload')->willReturn($tempFile);
-        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir . '/extracted');
-        $this->scormPackageManager->method('getScormInfo')->willReturn([
-            'title' => 'Test eXeLearning',
-            'entry_point' => 'index.html'
-        ]);
-
-        $this->media->expects($this->once())->method('setData');
-        $this->media->expects($this->once())->method('setSource');
-        $tempFile->expects($this->once())->method('setSourceName');
-        $tempFile->expects($this->once())->method('mediaIngestFile');
-
-        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
-
-        $this->assertFalse($this->errorStore->hasErrors());
     }
 
-    public function testIngestWithInvalidElpFile(): void
+    private function assertMigrationAdvice(): void
     {
-        // Create an invalid eXeLearning file (old version)
-        $elpPath = $this->tempDir . '/invalid_exe.elp';
-        $this->createInvalidElpZip($elpPath);
-        
-        // Ensure the file exists before getting its size
-        if (!file_exists($elpPath)) {
-            $this->markTestSkipped('Could not create test elp file');
-        }
-        
-        clearstatcache(true, $elpPath); // Clear cache before getting filesize
-        $fileSize = filesize($elpPath);
-
-        $fileData = [
-            'file' => [
-                0 => [
-                    'name' => 'invalid_exe.elp',
-                    'tmp_name' => $elpPath,
-                    'type' => 'application/zip',
-                    'size' => $fileSize,
-                    'error' => UPLOAD_ERR_OK
-                ]
-            ]
-        ];
-
-        $tempFile = $this->createMock(TempFile::class);
-        $tempFile->method('getTempPath')->willReturn($elpPath);
-
-        $this->request->method('getContent')->willReturn(['file_index' => 0]);
-        $this->request->method('getFileData')->willReturn($fileData);
-
-        $this->uploader->method('upload')->willReturn($tempFile);
-
-        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
-
-        $this->assertTrue($this->errorStore->hasErrors());
         $errors = $this->errorStore->getErrors();
         $this->assertArrayHasKey('elp', $errors);
+        $message = (string) $errors['elp'][0];
+        $this->assertStringContainsString('eXeLearning 4.x', $message);
+        $this->assertStringContainsString('SCORM', $message);
     }
 
     public function testForm(): void
@@ -463,23 +418,6 @@ class LearningObjectTest extends TestCase
         }
         $zip->addFromString('content.xml', '<content></content>');
         $zip->addFromString('index.html', '<html><body>eXeLearning Content</body></html>');
-        $zip->close();
-        
-        // Verify the file was created
-        if (!file_exists($path)) {
-            $this->markTestSkipped('Failed to create elp file at: ' . $path);
-        }
-    }
-
-    private function createInvalidElpZip(string $path): void
-    {
-        $zip = new \ZipArchive();
-        if ($zip->open($path, \ZipArchive::CREATE) !== true) {
-            $this->markTestSkipped('Could not create zip archive');
-            return;
-        }
-        $zip->addFromString('contentv3.xml', '<content></content>');
-        // No index.html - makes it invalid for eXeLearning 3.x
         $zip->close();
         
         // Verify the file was created
