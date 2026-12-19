@@ -75,7 +75,7 @@ class LearningObject implements IngesterInterface
      */
     public function getDescription()
     {
-        return 'Ingest a learning object zip file by uploading it.'; //@translate
+        return 'Ingest a SCORM ZIP package by upload or URL.'; // @translate
     }
 
     /**
@@ -190,13 +190,33 @@ class LearningObject implements IngesterInterface
     {
         $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
         if (in_array($extension, ['elp', 'elpx'], true)) {
-            $errorStore->addError(
-                'elp',
-                'Open this project in eXeLearning 4.x and export it as a SCORM ZIP before importing it.' // @translate
-            );
+            $this->addMigrationAdvice($errorStore);
             return false;
         }
         return true;
+    }
+
+    private function addMigrationAdvice(ErrorStore $errorStore): void
+    {
+        $errorStore->addError(
+            'elp',
+            'Open this project in eXeLearning 4.x and export it as a SCORM ZIP before importing it.' // @translate
+        );
+    }
+
+    /**
+     * Detect eXeLearning projects renamed to .zip or served without an extension.
+     */
+    private function isExeProject(string $path): bool
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path) !== true) {
+            return false;
+        }
+        $isProject = $zip->locateName('imsmanifest.xml') === false
+            && ($zip->locateName('content.xml') !== false || $zip->locateName('contentv3.xml') !== false);
+        $zip->close();
+        return $isProject;
     }
 
     private function validateMediaType(string $path): void
@@ -216,6 +236,9 @@ class LearningObject implements IngesterInterface
     ): void {
         $data = $request->getContent();
         if (!$this->ScormPackageManager->isValidScormPackage($tempFile, $errorStore)) {
+            if ($this->isExeProject($tempFile->getTempPath())) {
+                $this->addMigrationAdvice($errorStore);
+            }
             return;
         }
 

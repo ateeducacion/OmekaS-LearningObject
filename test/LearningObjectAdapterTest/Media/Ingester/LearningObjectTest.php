@@ -83,7 +83,7 @@ class LearningObjectTest extends TestCase
     public function testGetDescription(): void
     {
         $description = $this->ingester->getDescription();
-        $this->assertEquals('Ingest a learning object zip file by uploading it.', $description);
+        $this->assertEquals('Ingest a SCORM ZIP package by upload or URL.', $description);
     }
 
     public function testGetFileExtensions(): void
@@ -213,6 +213,24 @@ class LearningObjectTest extends TestCase
         $this->ingester->ingest($this->media, $this->request, $this->errorStore);
 
         $this->assertFileDoesNotExist($path);
+        // A renamed eXeLearning project still gets the migration advice.
+        $this->assertMigrationAdvice();
+    }
+
+    public function testScormFailureWithoutExeContentGetsNoMigrationAdvice(): void
+    {
+        $path = $this->tempDir . '/download';
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('index.html', '<html></html>');
+        $zip->close();
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/site.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(false);
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayNotHasKey('elp', $this->errorStore->getErrors());
     }
 
     public function testIngestWithNoFiles(): void
