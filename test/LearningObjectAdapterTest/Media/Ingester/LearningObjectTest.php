@@ -129,6 +129,40 @@ class LearningObjectTest extends TestCase
         $this->assertSame([], $this->errorStore->getErrors());
     }
 
+    public function testRejectsLocalUrlBeforeDownload(): void
+    {
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'file:///tmp/course.zip']);
+        $this->downloader->expects($this->never())->method('download');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('ingest_url', $this->errorStore->getErrors());
+    }
+
+    public function testDownloadFailureStopsIngestion(): void
+    {
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->expects($this->once())->method('download')->willReturn(false);
+        $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
+        $this->media->expects($this->never())->method('setData');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+    }
+
+    public function testInvalidDownloadedElpIsDeleted(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createInvalidElpZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/old.elp?v=1']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('elp', $this->errorStore->getErrors());
+        $this->assertFileDoesNotExist($path);
+    }
+
     public function testIngestWithNoFiles(): void
     {
         $this->request->method('getContent')->willReturn([]);

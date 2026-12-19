@@ -2,6 +2,8 @@
 namespace LearningObjectAdapter\Media\Ingester;
 
 use Omeka\Media\Ingester\IngesterInterface;
+use Omeka\File\Downloader;
+use Omeka\File\TempFile;
 use Omeka\File\Uploader;
 use Omeka\Api\Manager;
 use Omeka\Job\Dispatcher;
@@ -47,7 +49,8 @@ class LearningObject implements IngesterInterface
         Uploader $uploader,
         Manager $apiManager,
         Dispatcher $dispatcher,
-        ScormPackageManager $ScormPackageManager
+        ScormPackageManager $ScormPackageManager,
+        private Downloader $downloader
     ) {
         $this->uploader = $uploader;
         $this->apiManager = $apiManager;
@@ -107,13 +110,42 @@ class LearningObject implements IngesterInterface
      * Ingest media from the given data.
      *
      * @param Media $media
-     * @param array $data
-     * @param array $options
+     * @param Request $request
+     * @param ErrorStore $errorStore
      * @return void
      */
     public function ingest(Media $media, Request $request, ErrorStore $errorStore)
     {
         $data = $request->getContent();
+        if (array_key_exists('ingest_url', $data)) {
+            $url = $data['ingest_url'];
+            if (array_key_exists('file_index', $data)
+                || !is_string($url)
+                || !filter_var($url, FILTER_VALIDATE_URL)
+                || !in_array(strtolower(parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)
+                || parse_url($url, PHP_URL_USER) !== null
+            ) {
+                $errorStore->addError('ingest_url', 'Provide an HTTP(S) URL without credentials or a file index.');
+                return;
+            }
+
+            $filename = basename(parse_url($url, PHP_URL_PATH) ?? '') ?: 'package.zip';
+            $tempFile = $this->downloader->download($url, $errorStore);
+            if (!$tempFile) {
+                return;
+            }
+            try {
+                $this->validateMediaType($tempFile->getTempPath());
+                $this->ingestPackage($media, $request, $errorStore, $tempFile, $filename);
+            } finally {
+                // Omeka deletes the file on storage, but validation can exit earlier.
+                if (is_file($tempFile->getTempPath())) {
+                    $tempFile->delete();
+                }
+            }
+            return;
+        }
+
         $fileData = $request->getFileData();
 
         if (!isset($fileData['file'])) {
@@ -132,21 +164,32 @@ class LearningObject implements IngesterInterface
             return;
         }
 
-        $filename = $fileData['file'][$index]['name'];
-        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $file = $fileData['file'][$index];
+        $this->validateMediaType($file['tmp_name']);
+        $tempFile = $this->uploader->upload($file, $errorStore);
+        if ($tempFile) {
+            $this->ingestPackage($media, $request, $errorStore, $tempFile, $file['name']);
+        }
+    }
 
+    private function validateMediaType(string $path): void
+    {
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mediaType = $finfo->file($fileData['file'][$index]['tmp_name']);
-        if (!in_array($mediaType, ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'])) {
+        if (!in_array($finfo->file($path), $this->getMediaTypes(), true)) {
             throw new \Omeka\Api\Exception\ValidationException('Formato de archivo inválido.'.
                 ' Solo se permiten archivos zip o elp.');
         }
+    }
 
-        $tempFile = $this->uploader->upload($fileData['file'][$index], $errorStore);
-        if (!$tempFile) {
-            return;
-        }
-
+    private function ingestPackage(
+        Media $media,
+        Request $request,
+        ErrorStore $errorStore,
+        TempFile $tempFile,
+        string $filename
+    ): void {
+        $data = $request->getContent();
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
         $isExeLearning3 = false;
         // Si es .elp, analizar su contenido
         if ($extension === 'elp') {
@@ -215,9 +258,9 @@ class LearningObject implements IngesterInterface
             ],
         ]);
 
-        $tempFile->setSourceName($fileData['file'][$index]['name']);
+        $tempFile->setSourceName($filename);
         if (!array_key_exists('o:source', $data)) {
-            $media->setSource($fileData['file'][$index]['name']);
+            $media->setSource($filename);
         }
 
         $tempFile->mediaIngestFile($media, $request, $errorStore);

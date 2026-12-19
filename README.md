@@ -19,6 +19,23 @@ This Omeka S module is designed to facilitate the upload and management of learn
     - **Download**: Allows users to download the original learning object package.
     - **Visualize**: Enables visualization of the learning object directly within the web browser, either embedded in an iframe on the same page or opened in a new browser tab.
 
+## Importing packages by URL
+
+CLI commands and background jobs can pass this media entry in an item's `o:media` array.
+
+```json
+{
+    "o:ingester": "LearningObject",
+    "ingest_url": "https://example.org/packages/course.zip"
+}
+```
+
+Use an absolute HTTP or HTTPS URL without embedded credentials. Omit `file_index`.
+Omeka downloads the package and applies the same package checks as for uploads.
+For eXeLearning 3, use a URL path ending in `.elp`. The default source is the
+filename without the query string. Set `o:source` explicitly to override it.
+The importing command remains responsible for scheduling and size limits.
+
 ## Installation
 
 1.  **Download the Module**: Download the latest release of the module from the [GitHub releases page](https://github.com/ateeducacion/OmekaS-LearningObject/releases).

@@ -131,6 +131,7 @@ class RenderingAndServicesTest extends TestCase
         $container->method('get')->willReturnMap([
             ['Omeka\File\Store', $store],
             ['Omeka\File\Uploader', new \Omeka\File\Uploader()],
+            ['Omeka\File\Downloader', $this->createMock(\Omeka\File\Downloader::class)],
             ['Omeka\ApiManager', new \Omeka\Api\Manager()],
             ['Omeka\Job\Dispatcher', new \Omeka\Job\Dispatcher()],
             [\LearningObjectAdapter\Service\ScormPackageManager::class, $manager],

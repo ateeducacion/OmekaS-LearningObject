@@ -21,7 +21,8 @@ class LearningObjectFactory implements FactoryInterface
             $container->get('Omeka\File\Uploader'),
             $container->get('Omeka\ApiManager'),
             $container->get('Omeka\Job\Dispatcher'),
-            $container->get(ScormPackageManager::class)
+            $container->get(ScormPackageManager::class),
+            $container->get('Omeka\File\Downloader')
         );
     }
 }
