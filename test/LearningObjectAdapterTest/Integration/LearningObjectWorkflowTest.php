@@ -75,7 +75,8 @@ class LearningObjectWorkflowTest extends TestCase
             $uploader,
             $apiManager,
             $dispatcher,
-            $this->scormPackageManager
+            $this->scormPackageManager,
+            $this->createMock(\Omeka\File\Downloader::class)
         );
         
         // Create module

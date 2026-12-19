@@ -35,6 +35,11 @@ class TempFile
         return $this;
     }
     
+    public function delete()
+    {
+        return unlink($this->tempPath);
+    }
+
     public function mediaIngestFile($media, $request, $errorStore)
     {
         // Mock implementation

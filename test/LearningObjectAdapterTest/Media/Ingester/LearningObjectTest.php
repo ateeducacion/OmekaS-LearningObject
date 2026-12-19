@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\MockObject\MockObject;
 use LearningObjectAdapter\Media\Ingester\LearningObject;
 use LearningObjectAdapter\Service\ScormPackageManager;
+use Omeka\File\Downloader;
 use Omeka\File\Uploader;
 use Omeka\Api\Manager;
 use Omeka\Job\Dispatcher;
@@ -20,6 +21,7 @@ use Omeka\Api\Exception\ValidationException;
 class LearningObjectTest extends TestCase
 {
     private LearningObject $ingester;
+    private MockObject $downloader;
     private MockObject $uploader;
     private MockObject $apiManager;
     private MockObject $dispatcher;
@@ -36,11 +38,13 @@ class LearningObjectTest extends TestCase
         $this->dispatcher = $this->createMock(Dispatcher::class);
         $this->scormPackageManager = $this->createMock(ScormPackageManager::class);
         
+        $this->downloader = $this->createMock(Downloader::class);
         $this->ingester = new LearningObject(
             $this->uploader,
             $this->apiManager,
             $this->dispatcher,
-            $this->scormPackageManager
+            $this->scormPackageManager,
+            $this->downloader
         );
         
         $this->media = $this->createMock(Media::class);
@@ -99,6 +103,114 @@ class LearningObjectTest extends TestCase
         $mediaTypes = $this->ingester->getMediaTypes();
         $expected = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
         $this->assertEquals($expected, $mediaTypes);
+    }
+
+    public function testIngestScormFromUrlWithoutUpload(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $url = 'https://example.org/files/course.zip?key=temporary';
+        $this->request->method('getContent')->willReturn(['ingest_url' => $url]);
+        $this->request->method('getFileData')->willReturn([]);
+        $this->uploader->expects($this->never())->method('upload');
+        $file = $this->createMock(TempFile::class);
+        $file->method('getTempPath')->willReturn($path);
+        $file->expects($this->once())->method('setSourceName')->with('course.zip')->willReturnSelf();
+        $file->expects($this->once())->method('mediaIngestFile');
+        $this->downloader->expects($this->once())->method('download')->with($url, $this->errorStore)
+            ->willReturn($file);
+        $this->scormPackageManager->expects($this->once())->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->expects($this->once())->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn(['entry_point' => 'index.html']);
+        $this->media->expects($this->once())->method('setSource')->with('course.zip');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertSame([], $this->errorStore->getErrors());
+    }
+
+    public function testExplicitSourceClassifiesElpFromExtensionlessUrl(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidElpZip($path);
+        $this->request->method('getContent')->willReturn([
+            'ingest_url' => 'https://example.org/download.php?id=1',
+            'o:source' => 'course.elp',
+        ]);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->expects($this->never())->method('isValidScormPackage');
+        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn(['title' => 'Course']);
+        $this->media->expects($this->once())->method('setData')->with($this->callback(
+            fn ($data) => $data['learning_object_data']['type'] === 'eXeLearning'
+        ));
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertSame([], $this->errorStore->getErrors());
+    }
+
+    public function testUrlPathIsDecodedForSourceName(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/my%20course.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir);
+        $this->scormPackageManager->method('getScormInfo')->willReturn([]);
+        $this->media->expects($this->once())->method('setSource')->with('my course.zip');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+    }
+
+    public function testNonZipDownloadIsRejectedAndDeleted(): void
+    {
+        $path = $this->tempDir . '/download';
+        file_put_contents($path, '<html>not a package</html>');
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+
+        try {
+            $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+            $this->fail('Expected ValidationException');
+        } catch (ValidationException $e) {
+            $this->assertFileDoesNotExist($path);
+        }
+    }
+
+    public function testRejectsLocalUrlBeforeDownload(): void
+    {
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'file:///tmp/course.zip']);
+        $this->downloader->expects($this->never())->method('download');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('ingest_url', $this->errorStore->getErrors());
+    }
+
+    public function testDownloadFailureStopsIngestion(): void
+    {
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->expects($this->once())->method('download')->willReturn(false);
+        $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
+        $this->media->expects($this->never())->method('setData');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+    }
+
+    public function testInvalidDownloadedElpIsDeleted(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createInvalidElpZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/old.elp?v=1']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->expects($this->never())->method('extractScormPackage');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('elp', $this->errorStore->getErrors());
+        $this->assertFileDoesNotExist($path);
     }
 
     public function testIngestWithNoFiles(): void
