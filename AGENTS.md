@@ -21,14 +21,15 @@ Use the existing tests under `test/` for changed behavior; avoid new test framew
 
 ## Verification
 
-Run `make lint` and `make test` for PHP changes.
+Run `make lint-syntax`, `make lint` and `make test` for PHP changes.
 Read `Makefile` for exact flags. Install from the dependency lockfile where present; do not update
 constraints merely to run checks. Run focused tests while iterating and the full relevant suite before
 submitting. Report actual commands/results and missing prerequisites; do not claim unrun browser tests.
 For guidance-only edits, validate skill frontmatter, links, symlinks, workflow syntax and package exclusions.
 
-`make package VERSION=X.Y.Z` rewrites version metadata. Use an isolated checkout and inspect the ZIP
-before a release. Keep agent tooling out of both release and source archives.
+`make package VERSION=X.Y.Z` sets the version in `config/module.ini` while packaging and restores it;
+check the ZIP with `make check-package VERSION=X.Y.Z` (`tools/check-package.sh`), as CI and the
+release workflow do. Keep agent tooling out of both release and source archives.
 
 ## Agent skills and automation
 

@@ -1,0 +1,38 @@
+---
+name: Dependency Audit
+
+# Report security advisories and abandoned packages in the locked Composer
+# dependencies. `composer audit --locked` reads composer.lock and needs no
+# install. The release ZIP ships no Composer dependencies; this covers the
+# development tooling that CI runs.
+
+on:
+  pull_request:
+    paths:
+      - 'composer.json'
+      - 'composer.lock'
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: PHP setup
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer
+
+      - name: Audit dependencies
+        run: composer audit --locked --no-interaction
