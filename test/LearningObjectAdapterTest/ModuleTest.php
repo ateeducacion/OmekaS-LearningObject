@@ -10,8 +10,6 @@ use Laminas\EventManager\Event;
 use Laminas\EventManager\SharedEventManagerInterface;
 use Laminas\ServiceManager\ServiceLocatorInterface;
 use Omeka\Entity\Media;
-use Omeka\Api\Response;
-use Omeka\Api\Request;
 use Omeka\File\Store\StoreInterface;
 use LearningObjectAdapter\Service\ScormPackageManager;
 
@@ -60,8 +58,8 @@ class ModuleTest extends TestCase
             ->expects($this->once())
             ->method('attach')
             ->with(
-                'Omeka\Api\Adapter\MediaAdapter',
-                'api.delete.post',
+                'Omeka\Entity\Media',
+                'entity.remove.post',
                 [$this->module, 'handleMediaDeletion']
             );
 
@@ -85,19 +83,12 @@ class ModuleTest extends TestCase
             ]
         ]);
 
-        // Mock response
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
-
-        // Mock request
-        $request = $this->createMock(Request::class);
 
         // Mock store
         $store = $this->createMock(StoreInterface::class);
         $store->method('getLocalPath')->with('zips')->willReturn($this->tempDir);
 
-        // Mock ScormPackageManager
-        $scormPackageManager = $this->createMock(ScormPackageManager::class);
+        $scormPackageManager = new ScormPackageManager($store);
 
         // Configure service locator
         $this->serviceLocator->method('get')->willReturnMap([
@@ -105,10 +96,7 @@ class ModuleTest extends TestCase
             ['Omeka\File\Store', $store]
         ]);
 
-        // Create event
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
 
         // Verify directory exists before deletion
         $this->assertTrue(is_dir($fullPath));
@@ -135,17 +123,8 @@ class ModuleTest extends TestCase
             'some_other_data' => true
         ]);
 
-        // Mock response
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
 
-        // Mock request
-        $request = $this->createMock(Request::class);
-
-        // Create event
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
 
         // Handle media deletion
         $this->module->handleMediaDeletion($event);
@@ -167,17 +146,8 @@ class ModuleTest extends TestCase
             ]
         ]);
 
-        // Mock response
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
 
-        // Mock request
-        $request = $this->createMock(Request::class);
-
-        // Create event
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
 
         // This should not throw an exception
         $this->module->handleMediaDeletion($event);
@@ -197,19 +167,12 @@ class ModuleTest extends TestCase
             ]
         ]);
 
-        // Mock response
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
-
-        // Mock request
-        $request = $this->createMock(Request::class);
 
         // Mock store
         $store = $this->createMock(StoreInterface::class);
         $store->method('getLocalPath')->with('zips')->willReturn($this->tempDir);
 
-        // Mock ScormPackageManager
-        $scormPackageManager = $this->createMock(ScormPackageManager::class);
+        $scormPackageManager = new ScormPackageManager($store);
 
         // Configure service locator
         $this->serviceLocator->method('get')->willReturnMap([
@@ -217,10 +180,7 @@ class ModuleTest extends TestCase
             ['Omeka\File\Store', $store]
         ]);
 
-        // Create event
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
 
         // This should not throw an exception
         $this->module->handleMediaDeletion($event);
@@ -229,38 +189,34 @@ class ModuleTest extends TestCase
         $this->assertTrue(true);
     }
 
-    public function testRemoveDirectoryRecursively(): void
+    public function testHandleMediaDeletionRefusesUnsafeExtractionPath(): void
     {
-        // Create nested directory structure
-        $testDir = $this->tempDir . '/test_removal';
-        $subDir = $testDir . '/subdir';
-        mkdir($subDir, 0755, true);
-        
-        file_put_contents($testDir . '/file1.txt', 'content1');
-        file_put_contents($subDir . '/file2.txt', 'content2');
-        file_put_contents($subDir . '/file3.txt', 'content3');
+        $outside = $this->tempDir . '/outside';
+        mkdir($this->tempDir . '/zips/original', 0755, true);
+        mkdir($outside, 0755, true);
+        $media = new Media();
+        $media->setData([
+            'learning_object' => true,
+            'learning_object_data' => ['extraction_path' => '../../outside'],
+        ]);
+        $store = $this->createMock(StoreInterface::class);
+        $store->method('getLocalPath')->with('zips')->willReturn($this->tempDir . '/zips');
+        $this->serviceLocator->method('get')->willReturnMap([
+            [ScormPackageManager::class, new ScormPackageManager($store)],
+        ]);
 
-        // Verify structure exists
-        $this->assertTrue(is_dir($testDir));
-        $this->assertTrue(is_dir($subDir));
-        $this->assertTrue(file_exists($testDir . '/file1.txt'));
-        $this->assertTrue(file_exists($subDir . '/file2.txt'));
-        $this->assertTrue(file_exists($subDir . '/file3.txt'));
+        $this->module->handleMediaDeletion(new Event('entity.remove.post', $media));
 
-        // Use reflection to access private method
-        $reflection = new \ReflectionClass($this->module);
-        $method = $reflection->getMethod('removeDirectory');
-        $method->setAccessible(true);
+        $this->assertDirectoryExists($outside);
+    }
 
-        // Remove directory
-        $method->invoke($this->module, $testDir);
+    public function testHandleMediaDeletionIgnoresUnexpectedTargets(): void
+    {
+        $this->serviceLocator->expects($this->never())->method('get');
 
-        // Verify everything was removed
-        $this->assertFalse(is_dir($testDir));
-        $this->assertFalse(is_dir($subDir));
-        $this->assertFalse(file_exists($testDir . '/file1.txt'));
-        $this->assertFalse(file_exists($subDir . '/file2.txt'));
-        $this->assertFalse(file_exists($subDir . '/file3.txt'));
+        $this->module->handleMediaDeletion(new Event('entity.remove.post', new \stdClass()));
+        $this->module->handleMediaDeletion(new Event('entity.remove.post'));
+        $this->addToAssertionCount(1);
     }
 
     public function testLifecycleAndConfigurationForm(): void

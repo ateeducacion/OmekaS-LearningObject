@@ -1,188 +1,135 @@
 <?php
+declare(strict_types=1);
+
 namespace LearningObjectAdapter\Media\Ingester;
 
-use Omeka\Media\Ingester\IngesterInterface;
+use Laminas\Form\Element\File;
+use Laminas\Form\Element\Hidden;
+use Laminas\View\Renderer\PhpRenderer;
+use LearningObjectAdapter\Service\ScormPackageManager;
+use Omeka\Api\Request;
+use Omeka\Entity\Media;
 use Omeka\File\Downloader;
 use Omeka\File\TempFile;
 use Omeka\File\Uploader;
-use Omeka\Api\Manager;
-use Omeka\Job\Dispatcher;
-use Omeka\Entity\Media;
-use Laminas\Form\Element\File;
-use Laminas\Form\Element\Hidden;
-use Omeka\Api\Request;
+use Omeka\Media\Ingester\IngesterInterface;
 use Omeka\Stdlib\ErrorStore;
-use Laminas\View\Renderer\PhpRenderer;
-use Laminas\Form\Element\Text;
-use LearningObjectAdapter\Service\ScormPackageManager;
 
+/**
+ * Ingest SCORM ZIP packages by upload or by URL.
+ */
 class LearningObject implements IngesterInterface
 {
-    /**
-     * @var uploader
-     */
-    protected $uploader;
+    private const MEDIA_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
 
-    /**
-     * @var ScormPackageManager
-     */
-    protected $ScormPackageManager;
-
-    /**
-     * @var ApiManager
-     */
-    protected $apiManager;
-
-    /**
-     * @var Dispatcher
-     */
-    protected $dispatcher;
-
-    /**
-     * Constructor.
-     *
-     * @param uploader $uploader
-     * @param ApiManager $apiManager
-     * @param Dispatcher $dispatcher
-     */
     public function __construct(
-        Uploader $uploader,
-        Manager $apiManager,
-        Dispatcher $dispatcher,
-        ScormPackageManager $ScormPackageManager,
+        private Uploader $uploader,
+        private ScormPackageManager $scormPackageManager,
         private Downloader $downloader
     ) {
-        $this->uploader = $uploader;
-        $this->apiManager = $apiManager;
-        $this->dispatcher = $dispatcher;
-        $this->ScormPackageManager=$ScormPackageManager;
     }
 
-    /**
-     * Get the ingester's label.
-     *
-     * @return string
-     */
     public function getLabel()
     {
         return 'Learning Object (Zip)'; // @translate
     }
 
-    /**
-     * Get the ingester's description.
-     *
-     * @return string
-     */
     public function getDescription()
     {
         return 'Ingest a SCORM ZIP package by upload or URL.'; // @translate
     }
 
-    /**
-     * Get the ingester's allowed file extensions.
-     *
-     * @return array
-     */
     public function getFileExtensions()
     {
         return ['zip'];
     }
-    /**
-     * Get the ingester's allowed media types.
-     *
-     * @return array
-     */
+
     public function getRenderer()
     {
         return 'LearningObject';
     }
-    /**
-     * Get the ingester's allowed media types.
-     *
-     * @return array
-     */
+
     public function getMediaTypes()
     {
-        return ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
+        return self::MEDIA_TYPES;
     }
 
-    /**
-     * Ingest media from the given data.
-     *
-     * @param Media $media
-     * @param Request $request
-     * @param ErrorStore $errorStore
-     * @return void
-     */
     public function ingest(Media $media, Request $request, ErrorStore $errorStore)
     {
         $data = $request->getContent();
         if (array_key_exists('ingest_url', $data)) {
-            $url = $data['ingest_url'];
-            if (array_key_exists('file_index', $data)
-                || !is_string($url)
-                || !filter_var($url, FILTER_VALIDATE_URL)
-                || !in_array(strtolower(parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)
-                || parse_url($url, PHP_URL_USER) !== null
-            ) {
-                $errorStore->addError(
-                    'ingest_url',
-                    'Provide an HTTP(S) URL without credentials or a file index.' // @translate
-                );
-                return;
-            }
+            $this->ingestUrl($media, $request, $errorStore);
+        } else {
+            $this->ingestUpload($media, $request, $errorStore);
+        }
+    }
 
-            // An explicit o:source names packages served from endpoints such as download.php?id=1.
-            $source = $data['o:source'] ?? null;
-            $filename = is_string($source) && $source !== ''
-                ? basename($source)
-                : basename(rawurldecode((string) parse_url($url, PHP_URL_PATH)));
-            $filename = $filename ?: 'package.zip';
-            if (!$this->acceptsFilename($filename, $errorStore)) {
-                return;
-            }
-            $tempFile = $this->downloader->download($url, $errorStore);
-            if (!$tempFile) {
-                return;
-            }
-            try {
-                $this->validateMediaType($tempFile->getTempPath());
-                $this->ingestPackage($media, $request, $errorStore, $tempFile, $filename);
-            } finally {
-                // Omeka deletes the file on storage, but validation can exit earlier.
-                if (is_file($tempFile->getTempPath())) {
-                    $tempFile->delete();
-                }
-            }
+    private function ingestUrl(Media $media, Request $request, ErrorStore $errorStore): void
+    {
+        $data = $request->getContent();
+        $url = $data['ingest_url'];
+        if (array_key_exists('file_index', $data) || !$this->isAllowedUrl($url)) {
+            $errorStore->addError(
+                'ingest_url',
+                'Provide an HTTP(S) URL without credentials or a file index.' // @translate
+            );
             return;
         }
 
+        // An explicit o:source names packages served from endpoints such as download.php?id=1.
+        $source = $data['o:source'] ?? null;
+        $filename = is_string($source) && $source !== ''
+            ? basename($source)
+            : basename(rawurldecode((string) parse_url($url, PHP_URL_PATH)));
+        $filename = $filename ?: 'package.zip';
+        if (!$this->acceptsFilename($filename, $errorStore)) {
+            return;
+        }
+
+        $tempFile = $this->downloader->download($url, $errorStore);
+        if (!$tempFile) {
+            return;
+        }
+        $this->ingestTempFile($media, $request, $errorStore, $tempFile, $filename);
+    }
+
+    private function isAllowedUrl($url): bool
+    {
+        return is_string($url)
+            && filter_var($url, FILTER_VALIDATE_URL) !== false
+            && in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)
+            && parse_url($url, PHP_URL_USER) === null;
+    }
+
+    private function ingestUpload(Media $media, Request $request, ErrorStore $errorStore): void
+    {
+        $data = $request->getContent();
         $fileData = $request->getFileData();
 
         if (!isset($fileData['file'])) {
-            $errorStore->addError('error', 'No files were uploaded');
+            $errorStore->addError('error', 'No files were uploaded'); // @translate
             return;
         }
-
         if (!isset($data['file_index'])) {
-            $errorStore->addError('error', 'No file index was specified');
+            $errorStore->addError('error', 'No file index was specified'); // @translate
             return;
         }
-
         $index = $data['file_index'];
-        if (!isset($fileData['file'][$index])) {
-            $errorStore->addError('error', 'No file uploaded for the specified index');
+        $file = $fileData['file'][$index] ?? null;
+        if (!is_array($file) || !isset($file['name'], $file['tmp_name']) || !is_string($file['name'])) {
+            $errorStore->addError('error', 'No file uploaded for the specified index'); // @translate
             return;
         }
 
-        $file = $fileData['file'][$index];
-        if (!$this->acceptsFilename($file['name'], $errorStore)) {
+        $filename = basename($file['name']);
+        if (!$this->acceptsFilename($filename, $errorStore)
+            || !$this->hasZipMediaType((string) $file['tmp_name'], $errorStore)
+        ) {
             return;
         }
-        $this->validateMediaType($file['tmp_name']);
         $tempFile = $this->uploader->upload($file, $errorStore);
         if ($tempFile) {
-            $this->ingestPackage($media, $request, $errorStore, $tempFile, $file['name']);
+            $this->ingestTempFile($media, $request, $errorStore, $tempFile, $filename);
         }
     }
 
@@ -219,88 +166,101 @@ class LearningObject implements IngesterInterface
         return $isProject;
     }
 
-    private function validateMediaType(string $path): void
+    private function hasZipMediaType(string $path, ErrorStore $errorStore): bool
     {
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        if (!in_array($finfo->file($path), $this->getMediaTypes(), true)) {
-            throw new \Omeka\Api\Exception\ValidationException('Only SCORM ZIP files are supported.'); // @translate
+        $mediaType = is_file($path) ? (new \finfo(FILEINFO_MIME_TYPE))->file($path) : false;
+        if (!in_array($mediaType, self::MEDIA_TYPES, true)) {
+            $errorStore->addError('scorm', 'Only SCORM ZIP files are supported.'); // @translate
+            return false;
         }
+        return true;
     }
 
-    private function ingestPackage(
+    /**
+     * Validate, extract and store a package, deleting the temporary file and
+     * any extracted copy whenever ingestion stops early.
+     */
+    private function ingestTempFile(
         Media $media,
         Request $request,
         ErrorStore $errorStore,
         TempFile $tempFile,
         string $filename
     ): void {
-        $data = $request->getContent();
-        if (!$this->ScormPackageManager->isValidScormPackage($tempFile, $errorStore)) {
-            if ($this->isExeProject($tempFile->getTempPath())) {
-                $this->addMigrationAdvice($errorStore);
+        $extractionDir = null;
+        try {
+            if (!$this->hasZipMediaType($tempFile->getTempPath(), $errorStore)) {
+                return;
             }
-            return;
+            if (!$this->scormPackageManager->isValidScormPackage($tempFile, $errorStore)) {
+                if ($this->isExeProject($tempFile->getTempPath())) {
+                    $this->addMigrationAdvice($errorStore);
+                }
+                return;
+            }
+
+            $extractedPath = $this->scormPackageManager->extractScormPackage(
+                $tempFile,
+                $this->scormPackageManager->createExtractionDirectoryName(),
+                $errorStore
+            );
+            if (!$extractedPath) {
+                return;
+            }
+            // The manager may add a suffix when the name is taken: store the real one.
+            $extractionDir = basename($extractedPath);
+
+            $scormInfo = $this->scormPackageManager->getScormInfo($extractedPath);
+            $media->setData([
+                'learning_object' => true,
+                'learning_object_data' => [
+                    'type' => 'SCORM',
+                    'extraction_path' => $extractionDir,
+                    'scorm_info' => $scormInfo ?: [],
+                ],
+            ]);
+
+            $tempFile->setSourceName($filename);
+            if (!array_key_exists('o:source', $request->getContent())) {
+                $media->setSource($filename);
+            }
+            $tempFile->mediaIngestFile($media, $request, $errorStore);
+            if (!$errorStore->hasErrors()) {
+                $extractionDir = null;
+            }
+        } finally {
+            if ($extractionDir !== null) {
+                $this->scormPackageManager->deleteExtractedPackage($extractionDir);
+            }
+            // Omeka deletes the file once stored, but validation can stop earlier.
+            if (is_file($tempFile->getTempPath())) {
+                $tempFile->delete();
+            }
         }
-
-        $extractionDir = 'scorm_' . uniqid();
-        $extractedPath = $this->ScormPackageManager->extractScormPackage($tempFile, $extractionDir, $errorStore);
-        if (!$extractedPath) {
-            return;
-        }
-
-        $scormInfo = $this->ScormPackageManager->getScormInfo($extractedPath);
-        $media->setData([
-            'learning_object' => true,
-            'learning_object_data' => [
-                'type' => 'SCORM',
-                'extraction_path' => $extractionDir,
-                'scorm_info' => $scormInfo ?: [],
-            ],
-        ]);
-
-        $tempFile->setSourceName($filename);
-        if (!array_key_exists('o:source', $data)) {
-            $media->setSource($filename);
-        }
-
-        $tempFile->mediaIngestFile($media, $request, $errorStore);
     }
 
-    /**
-     * Get the form element for the ingester.
-     *
-     * @return
-     */
     public function form(PhpRenderer $view, array $options = [])
     {
         $infoTemplate = '
         <div class="media-file-info">
             <div class="media-file-thumbnail"></div>
-            <div class="media-file-size">
+            <div class="media-file-size"></div>
         </div>';
 
         $fileInput = new File('file[__index__]');
         $fileInput->setOptions([
             'label' => 'Learning Object Zip File', // @translate
             'info' => 'Upload a SCORM ZIP file.', // @translate
-        ])
-        ->setAttributes([
-            'enctype' => 'multipart/form-data',
+        ])->setAttributes([
             'required' => true,
             'accept' => '.zip',
             'class' => 'media-file-input',
             'data-info-template' => $infoTemplate,
-            
         ]);
 
-        // Create the hidden input
         $hiddenInput = new Hidden('o:media[__index__][file_index]');
-        $hiddenInput->setValue('__index__')
-        ->setAttributes([
-            'id' => 'hidden-field-__index__'
-        ]);
-        
-        return  $view->formRow($fileInput) .
-                $view->formRow($hiddenInput);
+        $hiddenInput->setValue('__index__')->setAttributes(['id' => 'hidden-field-__index__']);
+
+        return $view->formRow($fileInput) . $view->formRow($hiddenInput);
     }
 }

@@ -9,11 +9,7 @@ use LearningObjectAdapter\Module;
 use LearningObjectAdapter\Media\Ingester\LearningObject;
 use LearningObjectAdapter\Service\ScormPackageManager;
 use Omeka\File\Uploader;
-use Omeka\Api\Manager;
-use Omeka\Job\Dispatcher;
 use Omeka\Entity\Media;
-use Omeka\Api\Request;
-use Omeka\Api\Response;
 use Omeka\Stdlib\ErrorStore;
 use Omeka\File\TempFile;
 use Omeka\File\Store\StoreInterface;
@@ -67,14 +63,10 @@ class LearningObjectWorkflowTest extends TestCase
         
         // Create mock dependencies for ingester
         $uploader = $this->createMock(Uploader::class);
-        $apiManager = $this->createMock(Manager::class);
-        $dispatcher = $this->createMock(Dispatcher::class);
         
         // Create ingester
         $this->ingester = new LearningObject(
             $uploader,
-            $apiManager,
-            $dispatcher,
             $this->scormPackageManager,
             $this->createMock(\Omeka\File\Downloader::class)
         );
@@ -152,13 +144,7 @@ class LearningObjectWorkflowTest extends TestCase
         $this->assertTrue(is_dir($extractedPath), 'Directory should exist before deletion');
         
         // Step 5: Test media deletion event handling
-        $request = $this->createMock(Request::class);
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
-        
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
         
         // Handle media deletion
         $this->module->handleMediaDeletion($event);
@@ -203,13 +189,7 @@ class LearningObjectWorkflowTest extends TestCase
                 ]
             ]);
             
-            $request = $this->createMock(Request::class);
-            $response = $this->createMock(Response::class);
-            $response->method('getContent')->willReturn($media);
-            
-            $event = new Event();
-            $event->setParam('request', $request);
-            $event->setParam('response', $response);
+            $event = new Event('entity.remove.post', $media);
             
             $this->module->handleMediaDeletion($event);
             
@@ -251,13 +231,7 @@ class LearningObjectWorkflowTest extends TestCase
             ]
         ]);
         
-        $request = $this->createMock(Request::class);
-        $response = $this->createMock(Response::class);
-        $response->method('getContent')->willReturn($media);
-        
-        $event = new Event();
-        $event->setParam('request', $request);
-        $event->setParam('response', $response);
+        $event = new Event('entity.remove.post', $media);
         
         $this->module->handleMediaDeletion($event);
         

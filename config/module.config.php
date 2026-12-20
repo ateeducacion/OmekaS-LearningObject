@@ -3,30 +3,22 @@ declare(strict_types=1);
 
 namespace LearningObjectAdapter;
 
-use LearningObjectAdapter\Service\ScormPackageManager;
-use LearningObjectAdapter\Service\ScormPackageManagerFactory;
-
-//use ThreeDViewer\Media\FileRenderer\Viewer3DRenderer;
-
 return [
     'view_helpers' => [
         'invokables' => [
-            'thumbnail' => 'mediaThumbnail', // Override the default thumbnail helper
-            'formatFileSize' => \LearningObjectAdapter\View\Helper\FormatFileSize::class,
+            // Omeka core registers "thumbnail" as an invokable. Replacing that
+            // entry with the service name below makes it an alias, so the
+            // module helper (which falls back to the core one) is used.
+            'thumbnail' => 'mediaThumbnail',
+            'formatFileSize' => View\Helper\FormatFileSize::class,
         ],
         'factories' => [
-            'mediaThumbnail' => \LearningObjectAdapter\Service\ViewHelper\MediaThumbnailFactory::class,
+            'mediaThumbnail' => Service\ViewHelper\MediaThumbnailFactory::class,
         ],
     ],
     'view_manager' => [
         'template_path_stack' => [
             dirname(__DIR__) . '/view',
-        ],
-    ],
-    'form_elements' => [
-        'invokables' => [
-            Form\SettingsFieldset::class => Form\SettingsFieldset::class,
-            Form\SiteSettingsFieldset::class => Form\SiteSettingsFieldset::class,
         ],
     ],
     'translator' => [
@@ -39,24 +31,31 @@ return [
             ],
         ],
     ],
-    'service_manager' =>[
+    'service_manager' => [
         'factories' => [
-            ScormPackageManager::class => \LearningObjectAdapter\Service\ScormPackageManagerFactory::class
+            Service\ScormPackageManager::class => Service\ScormPackageManagerFactory::class,
         ],
     ],
     'media_ingesters' => [
         'factories' => [
-            'LearningObject' => \LearningObjectAdapter\Media\Ingester\LearningObjectFactory::class,
+            'LearningObject' => Media\Ingester\LearningObjectFactory::class,
         ],
     ],
     'media_renderers' => [
-        'invokables' => [
-            'LearningObject' => \LearningObjectAdapter\Media\Renderer\LearningObject::class,
+        'factories' => [
+            'LearningObject' => Media\Renderer\LearningObjectFactory::class,
+        ],
+    ],
+    'learning_object_adapter' => [
+        // Override in config/local.config.php to accept larger packages.
+        'package_limits' => [
+            'max_entries' => Service\ScormPackageManager::DEFAULT_MAX_ENTRIES,
+            'max_uncompressed_bytes' => Service\ScormPackageManager::DEFAULT_MAX_UNCOMPRESSED_BYTES,
         ],
     ],
     'LearningObjectAdapter' => [
         'settings' => [
             'activate_LearningObjectAdapter' => true,
-        ]
+        ],
     ],
 ];

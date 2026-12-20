@@ -70,6 +70,182 @@ class ScormPackageManagerTest extends TestCase
         }
     }
 
+    public function testSafeNamesWithDotsAreExtractedButAbsolutePathsAreRejected(): void
+    {
+        $this->writeZip(['imsmanifest.xml' => $this->getValidManifestContent(), 'js/app..min.js' => 'ok']);
+        $errors = new ErrorStore();
+        $path = $this->scormPackageManager->extractScormPackage($this->tempFile(), 'dots', $errors);
+        $this->assertFileExists($path . '/js/app..min.js');
+        $this->assertFalse($errors->hasErrors());
+
+        foreach (['/etc/passwd', 'C:/windows/evil.txt', 'a\\..\\..\\evil.txt'] as $name) {
+            $this->writeZip(['imsmanifest.xml' => $this->getValidManifestContent(), $name => 'evil']);
+            $errors = new ErrorStore();
+            $this->assertFalse($this->scormPackageManager->extractScormPackage($this->tempFile(), 'abs', $errors));
+            $this->assertTrue($errors->hasErrors(), $name);
+            $this->assertDirectoryDoesNotExist($this->tempDir . '/original/abs');
+        }
+    }
+
+    public function testServerExecutableAndMetadataFilesAreSkipped(): void
+    {
+        $this->writeZip([
+            'imsmanifest.xml' => $this->getValidManifestContent(),
+            'index.html' => 'ok',
+            'shell.php' => '<?php system($_GET["c"]);',
+            'lib/run.PHTML' => 'x',
+            'lib/app.phar' => 'x',
+            'cgi/run.pl' => 'x',
+            '.htaccess' => 'x',
+            'sub/.user.ini' => 'x',
+            '__MACOSX/._index.html' => 'x',
+        ]);
+        $errors = new ErrorStore();
+        $path = $this->scormPackageManager->extractScormPackage($this->tempFile(), 'blocked', $errors);
+        $this->assertFalse($errors->hasErrors());
+        $this->assertFileExists($path . '/index.html');
+        $skipped = [
+            'shell.php', 'lib/run.PHTML', 'lib/app.phar', 'cgi/run.pl', '.htaccess', 'sub/.user.ini', '__MACOSX',
+        ];
+        foreach ($skipped as $file) {
+            $this->assertFileDoesNotExist($path . '/' . $file);
+        }
+    }
+
+    public function testExtractedFilesAreNotWorldWritable(): void
+    {
+        $this->writeZip(['imsmanifest.xml' => $this->getValidManifestContent(), 'a/b/index.html' => 'ok']);
+        $path = $this->scormPackageManager->extractScormPackage($this->tempFile(), 'modes', new ErrorStore());
+        foreach ([$path, $path . '/a/b', $path . '/a/b/index.html'] as $file) {
+            $this->assertSame(0, fileperms($file) & 0002, $file);
+        }
+    }
+
+    public function testArchiveLimitsAreEnforced(): void
+    {
+        $this->writeZip(['imsmanifest.xml' => $this->getValidManifestContent(), 'a.txt' => 'a', 'b.txt' => 'b']);
+        $manager = new ScormPackageManager($this->store, 2);
+        $errors = new ErrorStore();
+        $this->assertFalse($manager->extractScormPackage($this->tempFile(), 'entries', $errors));
+        $this->assertStringContainsString('too many', $errors->getErrors()['scorm'][0]);
+
+        $manager = new ScormPackageManager($this->store, 10, 100);
+        $this->writeZip(['imsmanifest.xml' => str_repeat('x', 101)]);
+        $errors = new ErrorStore();
+        $this->assertFalse($manager->extractScormPackage($this->tempFile(), 'size', $errors));
+        $this->assertStringContainsString('too large', $errors->getErrors()['scorm'][0]);
+        $this->assertDirectoryDoesNotExist($this->tempDir . '/original/size');
+    }
+
+    public function testInvalidExtractionDirectoryNamesAreRefused(): void
+    {
+        foreach (['', '../x', 'a/b', '.hidden', 'a..b'] as $name) {
+            $errors = new ErrorStore();
+            $this->assertFalse($this->scormPackageManager->extractScormPackage($this->tempFile(), $name, $errors));
+            $this->assertTrue($errors->hasErrors(), $name);
+            $this->assertNull($this->scormPackageManager->getExtractionPath($name));
+            $this->assertFalse($this->scormPackageManager->deleteExtractedPackage($name));
+        }
+    }
+
+    public function testGeneratedDirectoryNamesAreRandomAndValid(): void
+    {
+        $first = $this->scormPackageManager->createExtractionDirectoryName();
+        $second = $this->scormPackageManager->createExtractionDirectoryName();
+        $this->assertMatchesRegularExpression('/^scorm_[0-9a-f]{32}$/', $first);
+        $this->assertNotSame($first, $second);
+        $this->assertTrue($this->scormPackageManager->isValidExtractionDirectoryName($first));
+        // Names written by earlier releases remain usable.
+        $this->assertTrue($this->scormPackageManager->isValidExtractionDirectoryName('scorm_65a1b2c3d4e5f_1'));
+    }
+
+    public function testDeleteExtractedPackageDoesNotFollowSymlinks(): void
+    {
+        if (!function_exists('symlink')) {
+            $this->markTestSkipped('Symbolic links are not supported.');
+        }
+        $outside = $this->tempDir . '/outside';
+        mkdir($outside);
+        file_put_contents($outside . '/keep.txt', 'keep');
+        $package = $this->tempDir . '/original/scorm_link';
+        mkdir($package);
+        symlink($outside, $package . '/link');
+        symlink($outside, $this->tempDir . '/original/scorm_alias');
+
+        $this->assertFalse($this->scormPackageManager->deleteExtractedPackage('scorm_alias'));
+        $this->assertTrue($this->scormPackageManager->deleteExtractedPackage('scorm_link'));
+        $this->assertDirectoryDoesNotExist($package);
+        $this->assertFileExists($outside . '/keep.txt');
+        $this->assertFalse($this->scormPackageManager->deleteExtractedPackage('scorm_missing'));
+        unlink($this->tempDir . '/original/scorm_alias');
+    }
+
+    public function testLaunchUriEncodesAndSanitizesTheEntryPoint(): void
+    {
+        $this->store->method('getUri')->willReturnCallback(fn ($path) => '/files/' . $path);
+        $base = '/files/zips/original/scorm_abc/';
+        $cases = [
+            '' => 'index.html',
+            'index.html' => 'index.html',
+            'html/my page.html' => 'html/my%20page.html',
+            'html/my%20page.html' => 'html/my%20page.html',
+            './start.html?a=1&b=<x>#top' => 'start.html?a=1&b=x#top',
+            '../escape.html' => 'index.html',
+            '/etc/passwd' => 'index.html',
+            'javascript:alert(1)' => 'index.html',
+            'https://evil.example/x.html' => 'index.html',
+            '\\\\server\\share' => 'index.html',
+        ];
+        foreach ($cases as $entryPoint => $expected) {
+            $this->assertSame(
+                $base . $expected,
+                $this->scormPackageManager->getLaunchUri('scorm_abc', $entryPoint),
+                $entryPoint
+            );
+        }
+        $this->assertNull($this->scormPackageManager->getLaunchUri('../scorm_abc', 'index.html'));
+    }
+
+    public function testEntryPointUsesDefaultOrganizationAndNestedItems(): void
+    {
+        $dir = $this->tempDir . '/nested';
+        mkdir($dir);
+        file_put_contents($dir . '/imsmanifest.xml', '<?xml version="1.0"?>
+<manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1">
+    <organizations default="second">
+        <organization identifier="first"><title>First</title>
+            <item identifier="i0" identifierref="r0"/>
+        </organization>
+        <organization identifier="second"><title>Second</title>
+            <item identifier="i1"><title>Module</title>
+                <item identifier="i2" identifierref="missing"/>
+                <item identifier="i3" identifierref="r1"/>
+            </item>
+        </organization>
+    </organizations>
+    <resources>
+        <resource identifier="r0" href="first.html"/>
+        <resource identifier="r1" href="second/start.html"/>
+    </resources>
+</manifest>');
+        $info = $this->scormPackageManager->getScormInfo($dir);
+        $this->assertSame('Second', $info['title']);
+        $this->assertSame('second/start.html', $info['entry_point']);
+    }
+
+    public function testExternalEntitiesAreNotExpanded(): void
+    {
+        $secret = $this->tempDir . '/secret.txt';
+        file_put_contents($secret, 'TOP-SECRET');
+        $dir = $this->tempDir . '/xxe';
+        mkdir($dir);
+        file_put_contents($dir . '/imsmanifest.xml', '<?xml version="1.0"?>
+<!DOCTYPE manifest [<!ENTITY xxe SYSTEM "file://' . $secret . '">]>
+<manifest><organizations><organization><title>&xxe;</title></organization></organizations></manifest>');
+        $info = $this->scormPackageManager->getScormInfo($dir);
+        $this->assertStringNotContainsString('TOP-SECRET', (string) ($info['title'] ?? ''));
+    }
+
     public function testCorruptArchiveFailsValidationAndExtraction(): void
     {
         file_put_contents($this->testZipPath, 'not a zip archive');
@@ -328,6 +504,21 @@ class ScormPackageManagerTest extends TestCase
         </resource>
     </resources>
 </manifest>';
+    }
+
+    private function writeZip(array $files): void
+    {
+        $zip = new ZipArchive();
+        $zip->open($this->testZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        foreach ($files as $name => $content) {
+            $zip->addFromString($name, $content);
+        }
+        $zip->close();
+    }
+
+    private function tempFile(): MockObject
+    {
+        return $this->createMockTempFile($this->testZipPath);
     }
 
     private function createMockTempFile(string $path): MockObject

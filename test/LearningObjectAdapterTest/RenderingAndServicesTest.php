@@ -9,6 +9,8 @@ use LearningObjectAdapter\View\Helper\FormatFileSize;
 use LearningObjectAdapter\View\Helper\MediaThumbnail;
 use Laminas\View\Renderer\PhpRenderer;
 use Omeka\Api\Representation\MediaRepresentation;
+use LearningObjectAdapter\Service\ScormPackageManager;
+use Omeka\File\Store\StoreInterface;
 use PHPUnit\Framework\TestCase;
 
 class RenderingAndServicesTest extends TestCase
@@ -39,60 +41,88 @@ class RenderingAndServicesTest extends TestCase
             {
                 return $this->escapeHtml($value);
             }
+
+            public function translate($value)
+            {
+                return $value;
+            }
+
+            public function assetUrl($file, $module)
+            {
+                return "/omeka/modules/$module/asset/$file";
+            }
+
+            public function headLink()
+            {
+                return $this;
+            }
+
+            public function appendStylesheet($href)
+            {
+                $this->stylesheets[] = $href;
+                return $this;
+            }
+
+            public $stylesheets = [];
         };
     }
 
-    public function testRendererHandlesPackagesContentAndEmptyData(): void
+    private function packageManager(): ScormPackageManager
     {
-        $renderer = new LearningObject();
+        $store = $this->createMock(StoreInterface::class);
+        $store->method('getLocalPath')->willReturn('/tmp/scorm');
+        $store->method('getUri')->willReturnCallback(fn ($path) => 'https://example.org/files/' . $path);
+        return new ScormPackageManager($store);
+    }
+
+    public function testRendererShowsMessageWithoutPackageData(): void
+    {
+        $renderer = new LearningObject($this->packageManager());
         $view = $this->view();
         $media = new MediaRepresentation();
-        $this->assertStringContainsString('No learning object data available.', $renderer->render($view, $media));
-        $media->data = ['learning_object_data' => [
-            'scorm_info' => ['title' => '<Title>'], 'description' => '<Description>', 'content' => '<p>Body</p>',
-        ]];
-        $html = $renderer->render($view, $media);
-        $this->assertStringContainsString('&lt;Title&gt;', $html);
-        $this->assertStringContainsString('&lt;Description&gt;', $html);
-        $this->assertStringContainsString('<p>Body</p>', $html);
+        $invalidData = [[], ['learning_object_data' => 'invalid'], ['learning_object_data' => ['type' => 'Other']]];
+        foreach ($invalidData as $data) {
+            $media->data = $data;
+            $html = $renderer->render($view, $media);
+            $this->assertStringContainsString('No learning object data available.', $html);
+            $this->assertNull($view->partialArguments);
+        }
+        $this->assertSame(
+            '/omeka/modules/LearningObjectAdapter/asset/css/learning-object.css',
+            $view->stylesheets[0]
+        );
+    }
+
+    public function testRendererPassesLaunchUrlToPartial(): void
+    {
+        $renderer = new LearningObject($this->packageManager());
+        $view = $this->view();
+        $media = new MediaRepresentation();
         foreach (['SCORM', 'eXeLearning'] as $type) {
-            $media->data = ['learning_object_data' => ['type' => $type]];
+            $media->data = ['learning_object_data' => [
+                'type' => $type,
+                'extraction_path' => 'scorm_abc',
+                'scorm_info' => ['title' => 'Course', 'entry_point' => 'html/start page.html?lang=es'],
+            ]];
             $this->assertStringContainsString('<iframe></iframe>', $renderer->render($view, $media));
             $this->assertSame($media, $view->partialArguments['media']);
+            $this->assertSame('Course', $view->partialArguments['scormInfo']['title']);
+            $this->assertSame(
+                'https://example.org/files/zips/original/scorm_abc/html/start%20page.html?lang=es',
+                $view->partialArguments['launchUrl']
+            );
         }
     }
 
-    public function testRendererThumbnailUsesDefaultAndCustomImages(): void
+    public function testRendererOmitsLaunchUrlForUnsafeDirectory(): void
     {
-        $renderer = new LearningObject();
+        $renderer = new LearningObject($this->packageManager());
         $view = $this->view();
         $media = new MediaRepresentation();
-        $html = $renderer->thumbnail($view, $media, ['width' => 320, 'height' => 200]);
-        $this->assertStringContainsString('learning-object-thumb.png', $html);
-        $this->assertStringContainsString('width="320"', $html);
-        $this->assertStringContainsString('height="200"', $html);
-        $this->assertStringContainsString('&lt;Course&gt;', $html);
-        if (!defined('OMEKA_PATH')) {
-            define('OMEKA_PATH', sys_get_temp_dir() . '/learning_object_renderer_' . uniqid());
-        }
-        $media->data = ['learning_object_data' => ['type' => 'SCORM', 'extraction_path' => 'missing']];
-        $this->assertStringContainsString('learning-object-thumb.png', $renderer->thumbnail($view, $media));
-        if (!defined('OMEKA_PATH')) {
-            define('OMEKA_PATH', sys_get_temp_dir() . '/learning_object_renderer_' . uniqid());
-        }
-        $dir = OMEKA_PATH . '/files/original/thumbnail-test';
-        mkdir($dir, 0777, true);
-        file_put_contents($dir . '/thumbnail.png', 'image');
-        try {
-            $media->data['learning_object_data']['extraction_path'] = 'thumbnail-test';
-            $this->assertStringContainsString('/thumbnail-test/thumbnail.png', $renderer->thumbnail($view, $media));
-        } finally {
-            unlink($dir . '/thumbnail.png');
-            rmdir($dir);
-            rmdir(dirname($dir));
-            rmdir(dirname($dir, 2));
-            rmdir(OMEKA_PATH);
-        }
+        $media->data = ['learning_object_data' => ['type' => 'SCORM', 'extraction_path' => '../secret']];
+        $renderer->render($view, $media);
+        $this->assertNull($view->partialArguments['launchUrl']);
+        $this->assertSame([], $view->partialArguments['scormInfo']);
     }
 
     public function testThumbnailHelperFallsBackAndEscapesAttributes(): void
@@ -116,7 +146,7 @@ class RenderingAndServicesTest extends TestCase
     public function testFileSizeFormatting(): void
     {
         $helper = new FormatFileSize();
-        foreach ([0 => '0 bytes', 1 => '1 byte', 2 => '2 bytes', 1024 => '1.00 KB',
+        foreach ([-5 => '0 bytes', 0 => '0 bytes', 1 => '1 byte', 2 => '2 bytes', 1024 => '1.00 KB',
             1048576 => '1.00 MB', 1073741824 => '1.00 GB'] as $bytes => $expected) {
             $this->assertSame($expected, $helper($bytes));
         }
@@ -140,6 +170,8 @@ class RenderingAndServicesTest extends TestCase
         $this->assertInstanceOf(get_class($manager), $factory($container, get_class($manager)));
         $factory = new \LearningObjectAdapter\Media\Ingester\LearningObjectFactory();
         $this->assertInstanceOf(\LearningObjectAdapter\Media\Ingester\LearningObject::class, $factory($container, ''));
+        $factory = new \LearningObjectAdapter\Media\Renderer\LearningObjectFactory();
+        $this->assertInstanceOf(LearningObject::class, $factory($container, ''));
         $factory = new \LearningObjectAdapter\Service\ViewHelper\MediaThumbnailFactory();
         $this->assertInstanceOf(MediaThumbnail::class, $factory($container, MediaThumbnail::class));
     }
