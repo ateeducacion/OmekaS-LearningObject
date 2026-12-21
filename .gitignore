@@ -5,3 +5,6 @@ vendor/
 test/.phpunit.result.cache
 
 /coverage.xml
+/config/module.ini.bak
+/tmpzip/
+/test/.phpunit.cache/

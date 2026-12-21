@@ -1,27 +1,84 @@
 ---
 name: Release
 
+# Push a version tag (1.2.3 or v1.2.3), or publish a release with a new tag
+# in the GitHub UI: the module is tested, packaged, checked and attached to
+# the release, which is created when it does not exist yet.
+
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+      - '[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build_and_upload:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
-      # Checkout the code
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Set environment variables
+      - name: Resolve version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          echo "RELEASE_TAG=${GITHUB_REF##*/}" >> $GITHUB_ENV
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a semantic version such as 1.2.3 or v1.2.3."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Create package using the Makefile
-        run: make package VERSION=${RELEASE_TAG}
+      - name: PHP setup
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mbstring, intl, dom, xml, zip, fileinfo
+          tools: composer
 
-      - name: Upload ZIP to the release
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run checks
+        run: |
+          make lint-syntax
+          make lint
+          make test
+
+      - name: Build package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          make package VERSION="$VERSION"
+          tools/check-package.sh "LearningObjectAdapter-$VERSION.zip" "$VERSION"
+          sha256sum "LearningObjectAdapter-$VERSION.zip" > "LearningObjectAdapter-$VERSION.zip.sha256"
+
+      - name: Create or update the release
         uses: softprops/action-gh-release@v3
         with:
-          files: LearningObjectAdapter-${{ env.RELEASE_TAG }}.zip
+          files: |
+            LearningObjectAdapter-${{ steps.version.outputs.version }}.zip
+            LearningObjectAdapter-${{ steps.version.outputs.version }}.zip.sha256
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

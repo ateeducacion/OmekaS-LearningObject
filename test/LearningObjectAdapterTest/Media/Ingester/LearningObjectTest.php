@@ -9,22 +9,17 @@ use LearningObjectAdapter\Media\Ingester\LearningObject;
 use LearningObjectAdapter\Service\ScormPackageManager;
 use Omeka\File\Downloader;
 use Omeka\File\Uploader;
-use Omeka\Api\Manager;
-use Omeka\Job\Dispatcher;
 use Omeka\Entity\Media;
 use Omeka\Api\Request;
 use Omeka\Stdlib\ErrorStore;
 use Omeka\File\TempFile;
 use Laminas\View\Renderer\PhpRenderer;
-use Omeka\Api\Exception\ValidationException;
 
 class LearningObjectTest extends TestCase
 {
     private LearningObject $ingester;
     private MockObject $downloader;
     private MockObject $uploader;
-    private MockObject $apiManager;
-    private MockObject $dispatcher;
     private MockObject $scormPackageManager;
     private MockObject $media;
     private MockObject $request;
@@ -34,15 +29,11 @@ class LearningObjectTest extends TestCase
     protected function setUp(): void
     {
         $this->uploader = $this->createMock(Uploader::class);
-        $this->apiManager = $this->createMock(Manager::class);
-        $this->dispatcher = $this->createMock(Dispatcher::class);
         $this->scormPackageManager = $this->createMock(ScormPackageManager::class);
         
         $this->downloader = $this->createMock(Downloader::class);
         $this->ingester = new LearningObject(
             $this->uploader,
-            $this->apiManager,
-            $this->dispatcher,
             $this->scormPackageManager,
             $this->downloader
         );
@@ -163,12 +154,12 @@ class LearningObjectTest extends TestCase
         $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
         $this->downloader->method('download')->willReturn(new TempFile($path));
 
-        try {
-            $this->ingester->ingest($this->media, $this->request, $this->errorStore);
-            $this->fail('Expected ValidationException');
-        } catch (ValidationException $e) {
-            $this->assertFileDoesNotExist($path);
-        }
+        $this->scormPackageManager->expects($this->never())->method('isValidScormPackage');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('scorm', $this->errorStore->getErrors());
+        $this->assertFileDoesNotExist($path);
     }
 
     public function testRejectsLocalUrlBeforeDownload(): void
@@ -292,8 +283,11 @@ class LearningObjectTest extends TestCase
         $this->request->method('getContent')->willReturn(['file_index' => 0]);
         $this->request->method('getFileData')->willReturn($fileData);
 
-        $this->expectException(ValidationException::class);
+        $this->uploader->expects($this->never())->method('upload');
+
         $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('scorm', $this->errorStore->getErrors());
     }
 
     public function testIngestWithValidScormPackage(): void
@@ -379,6 +373,63 @@ class LearningObjectTest extends TestCase
         $message = (string) $errors['elp'][0];
         $this->assertStringContainsString('eXeLearning 4.x', $message);
         $this->assertStringContainsString('SCORM', $message);
+    }
+
+    public function testStoresTheDirectoryNameReturnedByTheManager(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->method('download')->willReturn(new TempFile($path));
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->method('createExtractionDirectoryName')->willReturn('scorm_abc');
+        $this->scormPackageManager->expects($this->once())->method('extractScormPackage')
+            ->with($this->anything(), 'scorm_abc', $this->errorStore)
+            ->willReturn($this->tempDir . '/original/scorm_abc_1');
+        $this->scormPackageManager->method('getScormInfo')->willReturn(false);
+        $this->scormPackageManager->expects($this->never())->method('deleteExtractedPackage');
+        $this->media->expects($this->once())->method('setData')->with([
+            'learning_object' => true,
+            'learning_object_data' => [
+                'type' => 'SCORM',
+                'extraction_path' => 'scorm_abc_1',
+                'scorm_info' => [],
+            ],
+        ]);
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertFalse($this->errorStore->hasErrors());
+    }
+
+    public function testExtractedPackageIsDeletedWhenStoringFails(): void
+    {
+        $path = $this->tempDir . '/download';
+        $this->createValidScormZip($path);
+        $errorStore = $this->errorStore;
+        $file = $this->createMock(TempFile::class);
+        $file->method('getTempPath')->willReturn($path);
+        $file->method('mediaIngestFile')->willReturnCallback(function () use ($errorStore) {
+            $errorStore->addError('o:media', 'Could not store the file.');
+        });
+        $this->request->method('getContent')->willReturn(['ingest_url' => 'https://example.org/course.zip']);
+        $this->downloader->method('download')->willReturn($file);
+        $this->scormPackageManager->method('isValidScormPackage')->willReturn(true);
+        $this->scormPackageManager->method('extractScormPackage')->willReturn($this->tempDir . '/original/scorm_x');
+        $this->scormPackageManager->expects($this->once())->method('deleteExtractedPackage')->with('scorm_x');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+    }
+
+    public function testUploadWithoutFileNameIsRejected(): void
+    {
+        $this->request->method('getContent')->willReturn(['file_index' => 0]);
+        $this->request->method('getFileData')->willReturn(['file' => [0 => ['tmp_name' => '/tmp/x']]]);
+        $this->uploader->expects($this->never())->method('upload');
+
+        $this->ingester->ingest($this->media, $this->request, $this->errorStore);
+
+        $this->assertArrayHasKey('error', $this->errorStore->getErrors());
     }
 
     public function testForm(): void

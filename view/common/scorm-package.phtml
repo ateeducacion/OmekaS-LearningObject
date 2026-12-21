@@ -1,94 +1,84 @@
 <?php
-// view/common/scorm-package.phtml
-$scormInfo = $learningObjectData['scorm_info'] ?? [];
-$extractionPath = $learningObjectData['extraction_path'] ?? '';
+/**
+ * SCORM package card.
+ *
+ * @var \Laminas\View\Renderer\PhpRenderer $this
+ * @var \Omeka\Api\Representation\MediaRepresentation $media
+ * @var array $scormInfo Manifest information stored at ingestion.
+ * @var string|null $launchUrl URL of the package launch file, if it can be served.
+ */
+$escape = $this->plugin('escapeHtml');
+$escapeAttr = $this->plugin('escapeHtmlAttr');
+$translate = $this->plugin('translate');
 
-// Determine the entry point file
-$entryPoint = 'index.html'; // Default
-if (!empty($scormInfo['entry_point'])) {
-    $entryPoint = $scormInfo['entry_point'];
-}
-
-// Build the URL to the extracted SCORM content
-$baseUrl = $this->serverUrl($this->basePath());
-$scormUrl = $baseUrl . '/files/zips/original/' . $extractionPath . '/' . $entryPoint;
-
-// Get the original file URL for download
-$originalFileUrl = '';
-if ($media->hasOriginal()) {
-    $originalFileUrl = $media->originalUrl();
-}
+$title = !empty($scormInfo['title']) ? $scormInfo['title'] : $translate('SCORM Learning Object');
+$originalFileUrl = $media->hasOriginal() ? $media->originalUrl() : null;
 ?>
-
 <div class="scorm-package">
-    <h3 class="scorm-title">
-        <?= !empty($scormInfo['title']) ? $this->escapeHtml($scormInfo['title']) : 'SCORM Learning Object' ?>
-    </h3>
-    
+    <h3 class="scorm-title"><?= $escape($title) ?></h3>
+
     <?php if (!empty($scormInfo['description'])): ?>
-    <div class="scorm-description">
-        <?= $this->escapeHtml($scormInfo['description']) ?>
-    </div>
+    <div class="scorm-description"><?= $escape($scormInfo['description']) ?></div>
     <?php endif; ?>
 
-    <?php if (!empty($extractionPath) || !empty($originalFileUrl)): ?>
+    <?php if ($launchUrl || $originalFileUrl): ?>
     <div class="scorm-actions">
-        
-        <?php if (!empty($extractionPath)): ?>
+        <?php if ($launchUrl): ?>
         <div class="scorm-launch">
-            <a href="<?= $this->escapeHtmlAttr($scormUrl) ?>" 
-               target="_blank" 
-               class="btn btn-primary scorm-launch-btn" 
+            <a href="<?= $escapeAttr($launchUrl) ?>"
+               target="_blank"
                rel="noopener noreferrer"
-               title="Launch SCORM Package in new window">
-                <i class="fas fa-play"></i> Launch SCORM Package
+               class="btn btn-primary scorm-launch-btn"
+               title="<?= $escapeAttr($translate('Launch SCORM package in a new window')) ?>">
+                <i class="fas fa-play" aria-hidden="true"></i> <?= $escape($translate('Launch SCORM Package')) ?>
             </a>
         </div>
         <?php endif; ?>
-        
-        <?php if (!empty($originalFileUrl)): ?>
+
+        <?php if ($originalFileUrl): ?>
         <div class="scorm-download">
-            <a href="<?= $this->escapeHtmlAttr($originalFileUrl) ?>" 
-               class="btn btn-secondary scorm-download-btn" 
+            <a href="<?= $escapeAttr($originalFileUrl) ?>"
+               class="btn btn-secondary scorm-download-btn"
                download
-               title="Download original SCORM package file">
-                <i class="fas fa-download"></i> Download Package
+               title="<?= $escapeAttr($translate('Download the original SCORM package file')) ?>">
+                <i class="fas fa-download" aria-hidden="true"></i> <?= $escape($translate('Download Package')) ?>
             </a>
         </div>
         <?php endif; ?>
-        
     </div>
-    
+
     <div class="scorm-metadata">
         <?php if (!empty($scormInfo['schemaversion'])): ?>
         <div class="scorm-version">
-            <small class="text-muted">
-                <i class="fas fa-info-circle"></i> SCORM Version: <?= $this->escapeHtml($scormInfo['schemaversion']) ?>
+            <small>
+                <i class="fas fa-info-circle" aria-hidden="true"></i>
+                <?= $escape(sprintf($translate('SCORM version: %s'), $scormInfo['schemaversion'])) ?>
             </small>
         </div>
         <?php endif; ?>
-        
+
         <?php if ($media->size()): ?>
         <div class="scorm-filesize">
-            <small class="text-muted">
-                <i class="fas fa-file-archive"></i> File Size: <?= $this->escapeHtml($this->formatFileSize($media->size())) ?>
+            <small>
+                <i class="fas fa-file-archive" aria-hidden="true"></i>
+                <?= $escape(sprintf($translate('File size: %s'), $this->formatFileSize($media->size()))) ?>
             </small>
         </div>
         <?php endif; ?>
-        
+
         <?php if ($media->mediaType()): ?>
         <div class="scorm-filetype">
-            <small class="text-muted">
-                <i class="fas fa-file"></i> Type: <?= $this->escapeHtml($media->mediaType()) ?>
+            <small>
+                <i class="fas fa-file" aria-hidden="true"></i>
+                <?= $escape(sprintf($translate('Type: %s'), $media->mediaType())) ?>
             </small>
         </div>
         <?php endif; ?>
     </div>
-    
     <?php else: ?>
-    <div class="alert alert-warning">
-        <i class="fas fa-exclamation-triangle"></i>
-        SCORM package files are not available.
+    <div class="scorm-unavailable" role="status">
+        <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+        <?= $escape($translate('SCORM package files are not available.')) ?>
     </div>
     <?php endif; ?>
 </div>

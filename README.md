@@ -18,12 +18,40 @@ Existing eXeLearning media remain viewable without reimporting them.
 
 ## Features
 
-- **Learning Object Ingester**: Validates the SCORM manifest before extracting a package.
-- **Package Extraction**: Unzips the learning object package into a designated directory on the server and stores its location for later access.
-- **Learning Object Renderer**: Provides a media renderer that displays a predefined thumbnail image for learning objects.
-- **Interactive Viewing**: Offers two icons on the thumbnail:
-    - **Download**: Allows users to download the original learning object package.
-    - **Visualize**: Enables visualization of the learning object directly within the web browser, either embedded in an iframe on the same page or opened in a new browser tab.
+- **Learning Object Ingester**: Validates the SCORM manifest before extracting a package,
+  by upload or by URL.
+- **Safe extraction**: Unzips the package into `files/zips/original/scorm_<random>/`,
+  rejecting path traversal and skipping hidden and server-executable files
+  (`.php`, `.phtml`, `.phar`, `.htaccess`, CGI scripts...).
+- **Learning Object Renderer**: Shows the package title and description with a
+  **Launch** link, which opens the package launch file in a new tab, and a **Download**
+  link to the original ZIP.
+- **Cleanup**: Deletes the extracted files when the media is deleted, including
+  when its item is deleted.
+
+## Package limits
+
+Packages are limited to 20,000 files and 2 GiB once uncompressed. Raise or lower
+the limits in Omeka's `config/local.config.php`:
+
+```php
+'learning_object_adapter' => [
+    'package_limits' => [
+        'max_entries' => 20000,
+        'max_uncompressed_bytes' => 2147483648,
+    ],
+],
+```
+
+PHP's `upload_max_filesize` and `post_max_size` still limit uploads.
+
+## Security notes
+
+Extracted packages are static files that the web server publishes under
+`files/zips/original/`, outside Omeka's access control: anyone who knows the URL of
+the launch file of a private item can open it. Directory names are random to keep
+them unguessable. A package's HTML and JavaScript run on the Omeka origin, so only
+let trusted users create media, or serve `files/` from a separate domain.
 
 ## Importing packages by URL
 
@@ -56,7 +84,6 @@ scheduling and size limits.
     *   Log in to your Omeka S administration panel.
     *   Navigate to "Modules" in the left sidebar.
     *   Locate "Learning Objects Adapter" in the list of available modules and click the "Install" button.
-4.  **Configure the Module**: After installation, you may need to configure the module settings under "Modules" -> "Learning Objects Adapter" -> "Configure" to activate the module.
 
 ## Requirements
 
@@ -67,6 +94,32 @@ scheduling and size limits.
 > not check the module's PHP requirement when installing from a ZIP. Upgrade PHP
 > before installing or activating this module.
 
-## Coverage
+## Development
 
-Run `make test-coverage` with PCOV or Xdebug enabled. CI measures `Module.php` and all PHP files in `src/`, requires at least 90% line coverage, and uploads the Clover report to Codecov using GitHub OIDC. Codecov requires 90% for both project and patch coverage.
+```bash
+composer install
+make lint-syntax lint test
+make test-coverage   # needs PCOV or Xdebug
+```
+
+CI measures `Module.php` and all PHP files in `src/`, requires at least 90% line
+coverage, and uploads the Clover report to Codecov using GitHub OIDC. Codecov requires
+90% for both project and patch coverage.
+
+## Releasing
+
+1. Make sure CI passes on `main`.
+2. Push a semantic version tag (`1.2.3` or `v1.2.3`), or publish a GitHub release
+   with a new tag.
+3. The release workflow runs the checks, builds `LearningObjectAdapter-1.2.3.zip`
+   with the version in `config/module.ini`, verifies its contents with
+   `tools/check-package.sh`, and attaches the ZIP and its SHA-256 checksum to the
+   release with generated release notes. Tags with a suffix, such as `1.2.3-rc.1`,
+   are published as prereleases.
+
+To build and check a package locally:
+
+```bash
+make package VERSION=1.2.3
+make check-package VERSION=1.2.3
+```

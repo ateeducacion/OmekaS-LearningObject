@@ -35,3 +35,8 @@ test.php                 export-ignore
 /test/.phpunit.cache/   export-ignore
 /.phpunit.result.cache  export-ignore
 /test/.phpunit.result.cache export-ignore
+
+# Release tooling and local backups
+/tools/                 export-ignore
+/config/module.ini.bak  export-ignore
+/tmpzip/                export-ignore

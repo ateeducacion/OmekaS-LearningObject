@@ -56,13 +56,21 @@ pull: check-docker
 build: check-docker
 	docker compose build
 
+PHPCS_ARGS = . --standard=PSR2 --ignore=vendor/,node_modules/ --colors --extensions=php
+
 # Run the linter to check PHP code style
 lint:
-	php vendor/bin/phpcs . --standard=PSR2 --ignore=vendor/,assets/,node_modules/,tests/js/,tests/ --colors --extensions=php
+	php vendor/bin/phpcs $(PHPCS_ARGS)
+
+# Check the syntax of every tracked PHP file and template
+.PHONY: lint-syntax
+lint-syntax:
+	@git ls-files -z '*.php' '*.phtml' | xargs -0 -n1 php -d display_errors=stderr -l > /dev/null
+	@echo "PHP syntax OK"
 
 # Automatically fix PHP code style issues
 fix:
-	php vendor/bin/phpcbf . --standard=PSR2 --ignore=vendor/,assets/,node_modules/,tests/js/,tests/ --colors --extensions=php
+	php vendor/bin/phpcbf $(PHPCS_ARGS)
 
 # Open a shell inside the omekas container
 shell: check-docker
@@ -72,21 +80,32 @@ shell: check-docker
 clean: check-docker
 	docker compose down -v --remove-orphans
 
-# Generate the LearningObjectAdapter-X.X.X.zip package
+# Generate the LearningObjectAdapter-X.X.X.zip package. module.ini is
+# restored afterwards, even when packaging fails.
+.PHONY: package
 package:
 	@if [ -z "$(VERSION)" ]; then \
 		echo "Error: VERSION not specified. Use 'make package VERSION=1.2.3'"; \
 		exit 1; \
 	fi
-	@echo "Updating version to $(VERSION) in module.ini..."
-	$(SED_INPLACE) 's/^\([[:space:]]*version[[:space:]]*=[[:space:]]*\).*$$/\1"$(VERSION)"/' config/module.ini
-	@echo "Creating ZIP archive: LearningObjectAdapter-$(VERSION).zip..."
-	composer archive --format=zip --file="LearningObjectAdapter-$(VERSION)-raw"
-	@echo "Repacking into proper structure..."
-	mkdir -p tmpzip/LearningObjectAdapter && unzip -q LearningObjectAdapter-$(VERSION)-raw.zip -d tmpzip/LearningObjectAdapter && \
-	cd tmpzip && zip -qr ../LearningObjectAdapter-$(VERSION).zip LearningObjectAdapter && cd .. && rm -rf tmpzip LearningObjectAdapter-$(VERSION)-raw.zip
-	@echo "Restoring version to 0.0.0 in module.ini..."
-	$(SED_INPLACE) 's/^\([[:space:]]*version[[:space:]]*=[[:space:]]*\).*$$/\1"0.0.0"/' config/module.ini
+	@set -e; \
+	cp config/module.ini config/module.ini.bak; \
+	trap 'mv -f config/module.ini.bak config/module.ini; rm -rf tmpzip LearningObjectAdapter-$(VERSION)-raw.zip' EXIT; \
+	echo "Setting version $(VERSION) in module.ini..."; \
+	$(SED_INPLACE) 's/^\([[:space:]]*version[[:space:]]*=[[:space:]]*\).*$$/\1"$(VERSION)"/' config/module.ini; \
+	rm -f LearningObjectAdapter-$(VERSION).zip; \
+	echo "Creating ZIP archive: LearningObjectAdapter-$(VERSION).zip..."; \
+	composer archive --format=zip --file="LearningObjectAdapter-$(VERSION)-raw"; \
+	mkdir -p tmpzip/LearningObjectAdapter; \
+	unzip -q LearningObjectAdapter-$(VERSION)-raw.zip -d tmpzip/LearningObjectAdapter; \
+	rm -f tmpzip/LearningObjectAdapter/config/module.ini.bak; \
+	(cd tmpzip && zip -qr ../LearningObjectAdapter-$(VERSION).zip LearningObjectAdapter)
+	@echo "Created LearningObjectAdapter-$(VERSION).zip"
+
+# Check the contents of a package built with `make package`
+.PHONY: check-package
+check-package:
+	tools/check-package.sh LearningObjectAdapter-$(VERSION).zip $(VERSION)
 
 # Generate .pot template from translate() and // @translate
 generate-pot:
@@ -162,13 +181,16 @@ help:
 	@echo ""
 	@echo "Code quality:"
 	@echo "  lint              - Run PHP linter (PHP_CodeSniffer)"
+	@echo "  lint-syntax       - Check PHP and template syntax with php -l"
 	@echo "  fix               - Automatically fix PHP code style issues"
 	@echo ""
 	@echo "Testing:"
 	@echo "  test              - Run unit tests with PHPUnit"
+	@echo "  test-coverage     - Run unit tests and enforce 90% line coverage"
 	@echo ""
 	@echo "Packaging:"
 	@echo "  package           - Generate a .zip package of the module with version tag"
+	@echo "  check-package     - Check the contents of the package for VERSION"
 	@echo ""
 	@echo "Translations (i18n):"
 	@echo "  generate-pot      - Extract translatable strings to template.pot"

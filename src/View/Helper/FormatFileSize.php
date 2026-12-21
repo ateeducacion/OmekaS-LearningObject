@@ -1,25 +1,25 @@
 <?php
-// src/View/Helper/FormatFileSize.php
+declare(strict_types=1);
+
 namespace LearningObjectAdapter\View\Helper;
 
 use Laminas\View\Helper\AbstractHelper;
 
+/**
+ * Format a byte count with a binary unit, such as "1.50 MB".
+ */
 class FormatFileSize extends AbstractHelper
 {
-    public function __invoke($bytes)
+    private const UNITS = ['GB' => 1073741824, 'MB' => 1048576, 'KB' => 1024];
+
+    public function __invoke($bytes): string
     {
-        if ($bytes >= 1073741824) {
-            return number_format($bytes / 1073741824, 2) . ' GB';
-        } elseif ($bytes >= 1048576) {
-            return number_format($bytes / 1048576, 2) . ' MB';
-        } elseif ($bytes >= 1024) {
-            return number_format($bytes / 1024, 2) . ' KB';
-        } elseif ($bytes > 1) {
-            return $bytes . ' bytes';
-        } elseif ($bytes == 1) {
-            return $bytes . ' byte';
-        } else {
-            return '0 bytes';
+        $bytes = max(0, (int) $bytes);
+        foreach (self::UNITS as $unit => $size) {
+            if ($bytes >= $size) {
+                return number_format($bytes / $size, 2) . ' ' . $unit;
+            }
         }
+        return $bytes === 1 ? '1 byte' : $bytes . ' bytes';
     }
 }

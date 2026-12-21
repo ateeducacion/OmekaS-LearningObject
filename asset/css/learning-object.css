@@ -1,0 +1,113 @@
+/* Learning Object Adapter: SCORM package card. Rules are scoped to the card
+   so that they do not override theme classes. */
+.scorm-package {
+    text-align: center;
+    padding: 20px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    background-color: #f9f9f9;
+    margin: 15px 0;
+}
+
+.scorm-package .scorm-title {
+    color: #333;
+    margin-bottom: 15px;
+    font-size: 1.4em;
+}
+
+.scorm-package .scorm-description {
+    margin: 15px 0 25px;
+    color: #666;
+    line-height: 1.6;
+    font-style: italic;
+}
+
+.scorm-package .scorm-actions {
+    display: flex;
+    justify-content: center;
+    gap: 15px;
+    margin: 25px 0;
+    flex-wrap: wrap;
+}
+
+.scorm-package .scorm-launch-btn,
+.scorm-package .scorm-download-btn {
+    display: inline-block;
+    padding: 12px 24px;
+    text-decoration: none;
+    border-radius: 6px;
+    font-weight: bold;
+    transition: background-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    min-width: 180px;
+    background-color: #007cba;
+    color: #fff;
+}
+
+.scorm-package .scorm-launch-btn:hover,
+.scorm-package .scorm-launch-btn:focus,
+.scorm-package .scorm-download-btn:hover,
+.scorm-package .scorm-download-btn:focus {
+    background-color: #005a87;
+    color: #fff;
+    text-decoration: none;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px rgba(0, 124, 186, 0.3);
+}
+
+.scorm-package .scorm-launch-btn i,
+.scorm-package .scorm-download-btn i {
+    margin-right: 8px;
+}
+
+.scorm-package .scorm-metadata {
+    margin-top: 20px;
+    padding-top: 15px;
+    border-top: 1px solid #ddd;
+    color: #6c757d;
+}
+
+.scorm-package .scorm-metadata > div {
+    margin: 5px 0;
+}
+
+.scorm-package .scorm-metadata i {
+    margin-right: 5px;
+    color: #888;
+}
+
+.scorm-package .scorm-unavailable {
+    padding: 15px;
+    border-radius: 6px;
+    margin: 15px 0;
+    border: 1px solid #ffeaa7;
+    background-color: #fff3cd;
+    color: #856404;
+}
+
+.scorm-package .scorm-unavailable i {
+    margin-right: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .scorm-package .scorm-launch-btn,
+    .scorm-package .scorm-download-btn {
+        transition: none;
+        transform: none;
+    }
+}
+
+@media (max-width: 768px) {
+    .scorm-package .scorm-actions {
+        flex-direction: column;
+        align-items: center;
+    }
+
+    .scorm-package .scorm-launch-btn,
+    .scorm-package .scorm-download-btn {
+        width: 100%;
+        max-width: 250px;
+    }
+}

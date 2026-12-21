@@ -3,9 +3,6 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - '.agents/skills/**'
-      - '.claude/skills/**'
   push:
     paths-ignore:
       - '.agents/skills/**'
@@ -14,22 +11,64 @@ on:
       - '*'
     branches:
       - '**'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  lint_and_test:
+  # Skill-only pull requests skip the PHP jobs, which then report as skipped
+  # instead of leaving required checks pending (paths-ignore would).
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Detect changes outside agent skills
+        id: files
+        uses: actions/github-script@v9
+        with:
+          script: |
+            let runCode = true;
+            if (context.eventName === 'pull_request') {
+              const request = { ...context.repo, pull_number: context.payload.pull_request.number };
+              const { data: before } = await github.rest.pulls.get(request);
+              const files = await github.paginate(github.rest.pulls.listFiles, { ...request, per_page: 100 });
+              const { data: after } = await github.rest.pulls.get(request);
+              // Incomplete results or a PR updated during the request must run CI.
+              const complete = files.length > 0 && files.length === before.changed_files
+                && before.head.sha === context.payload.pull_request.head.sha
+                && after.head.sha === before.head.sha && after.changed_files === before.changed_files;
+              if (complete) {
+                const isSkill = (path) => path.startsWith('.agents/skills/') || path.startsWith('.claude/skills/');
+                runCode = files.some((file) => !isSkill(file.filename)
+                  || (file.previous_filename && !isSkill(file.previous_filename)));
+              }
+            }
+            core.setOutput('code', String(runCode));
+
+  lint_and_test:
+    needs: changes
+    # Keep the required checks available; detector failures must still run CI.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        # 8.3 is the composer.json floor and the coverage runtime.
         php-version: ['8.3', '8.4', '8.5']
     permissions:
       contents: read
       id-token: write
     steps:
-      # Checkout the code
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -39,26 +78,30 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           coverage: ${{ matrix.php-version == '8.3' && 'pcov' || 'none' }}
-          extensions: mbstring, intl, curl, dom, json, pdo, mysql, xml, zip
+          extensions: mbstring, intl, curl, dom, json, pdo, mysql, xml, zip, fileinfo
           tools: composer
 
+      - name: Validate composer.json
+        run: composer validate --no-check-publish --no-interaction
+
       - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist
-        
-      - name: Ensure phpcs is executable
-        run: chmod +x vendor/bin/phpunit
-  
-      - name: Install gettext
-        run: sudo apt-get install -y gettext
+        run: composer install --no-interaction --prefer-dist --no-progress
 
-      - name: Check untranslated strings
-        run: make check-untranslated
-
-      - name: Generate .mo file
-        run: make compile-mo
+      - name: Check PHP syntax
+        run: make lint-syntax
 
       - name: Run code linting
-        run: vendor/bin/phpcs . --standard=PSR2 --ignore=vendor/,assets/,node_modules/,tests/js/,tests/ --colors --extensions=php
+        run: make lint
+
+      - name: Install gettext
+        if: matrix.php-version == '8.3'
+        run: sudo apt-get install -y gettext
+
+      - name: Check translations
+        if: matrix.php-version == '8.3'
+        run: |
+          make check-untranslated
+          make compile-mo
 
       - name: Run unit tests with coverage
         if: matrix.php-version == '8.3'
@@ -66,7 +109,7 @@ jobs:
 
       - name: Run unit tests
         if: matrix.php-version != '8.3'
-        run: vendor/bin/phpunit -c test/phpunit.xml
+        run: make test
 
       - name: Upload coverage to Codecov
         if: matrix.php-version == '8.3'
@@ -75,6 +118,35 @@ jobs:
           use_oidc: true
           files: coverage.xml
           disable_search: true
-          # Tracked legacy vendor files can disappear during composer install.
           disable_file_fixes: true
           fail_ci_if_error: true
+
+  # Build the release ZIP exactly as the release workflow does and inspect it.
+  package:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: PHP setup
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: zip
+          tools: composer
+
+      - name: Build package
+        run: make package VERSION=0.0.0-ci
+
+      - name: Check package contents
+        run: tools/check-package.sh LearningObjectAdapter-0.0.0-ci.zip 0.0.0-ci
+
+      - name: Check that packaging left the tree clean
+        run: git diff --exit-code

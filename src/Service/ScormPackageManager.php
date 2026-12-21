@@ -1,462 +1,513 @@
 <?php
+declare(strict_types=1);
+
 namespace LearningObjectAdapter\Service;
 
-use ZipArchive;
+use Omeka\File\Store\StoreInterface;
 use Omeka\File\TempFile;
 use Omeka\Stdlib\ErrorStore;
-use Omeka\File\Store\StoreInterface;
+use SimpleXMLElement;
+use ZipArchive;
 
+/**
+ * Validates, extracts, describes and deletes SCORM packages.
+ *
+ * Packages are extracted below the local "zips/original" storage prefix, which
+ * the web server publishes, so every archive member is treated as untrusted.
+ */
 class ScormPackageManager
 {
-    /**
-     * @var string Base path for storing extracted SCORM packages
-     */
-    protected $basePath;
+    /** Storage prefix, relative to the file store, of extracted packages. */
+    public const STORAGE_PREFIX = 'zips/original';
+
+    /** Prefix of the directories created for new packages. */
+    public const DIRECTORY_PREFIX = 'scorm_';
+
+    /** Default maximum number of archive members. */
+    public const DEFAULT_MAX_ENTRIES = 20000;
+
+    /** Default maximum total uncompressed size: 2 GiB. */
+    public const DEFAULT_MAX_UNCOMPRESSED_BYTES = 2147483648;
+
+    private const DIRECTORY_MODE = 0755;
+    private const FILE_MODE = 0644;
 
     /**
-     * @var Store object to storing extracted SCORM packages
+     * Server-side executable or configuration files never belong in a SCORM
+     * package and would be published inside the web root, so they are skipped.
      */
-    protected $store;
+    private const BLOCKED_EXTENSIONS_PATTERN = '/\.('
+        . 'php\d*|phtml|pht|phps|phar|cgi|pl|py|rb|sh|bash|asp|aspx|ashx|jsp|jspx|shtml|htaccess|htpasswd|user\.ini'
+        . ')$/i';
 
-    /**
-     * @var array Required SCORM files for validation
-     */
-    protected $requiredScormFiles = [
-        'imsmanifest.xml'
-    ];
+    /** Extraction directory names: generated ones and those of earlier releases. */
+    private const DIRECTORY_NAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/';
 
-    /**
-     * @var array Optional SCORM files that indicate SCORM content
-     */
-    protected $optionalScormFiles = [
-        'adlcp_rootv1p2.xsd',
-        'ims_xml.xsd',
-        'imscp_rootv1p1p2.xsd',
-        'imsmd_rootv1p2p1.xsd'
-    ];
+    private const SCORM_INDICATORS = ['adlcp:', 'schemaversion', 'scorm', 'sco', 'asset'];
 
-    public function __construct(StoreInterface $store)
-    {
-        $this->store=$store;
-        $this->basePath=$this->store->getLocalPath('zips');
-        //$basePath = rtrim($basePath, '/');
+    private string $basePath;
+
+    public function __construct(
+        private StoreInterface $store,
+        private int $maxEntries = self::DEFAULT_MAX_ENTRIES,
+        private int $maxUncompressedBytes = self::DEFAULT_MAX_UNCOMPRESSED_BYTES
+    ) {
+        $this->basePath = rtrim($store->getLocalPath('zips'), '/');
     }
 
     /**
-     * Check if the uploaded file is a valid SCORM package
-     *
-     * @param TempFile $tempFile
-     * @param ErrorStore $errorStore
-     * @return bool
+     * Check that the file is a ZIP with a SCORM manifest at its root.
      */
-    public function isValidScormPackage(TempFile $tempFile, ErrorStore $errorStore)
+    public function isValidScormPackage(TempFile $tempFile, ErrorStore $errorStore): bool
     {
         $zipPath = $tempFile->getTempPath();
-        
-        if (!file_exists($zipPath)) {
-            $errorStore->addError('scorm', 'Uploaded file does not exist.');
+        if (!is_file($zipPath)) {
+            $errorStore->addError('scorm', 'Uploaded file does not exist.'); // @translate
             return false;
         }
 
         $zip = new ZipArchive();
-        $result = $zip->open($zipPath);
-
-        if ($result !== true) {
-            $errorStore->addError('scorm', 'Could not open zip file. Error code: ' . $result);
-            return false;
-        }
-
-        // Check for required SCORM files
-        $foundRequired = 0;
-        $foundOptional = 0;
-
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $filename = $zip->getNameIndex($i);
-            $basename = basename($filename);
-
-            // Check for required files
-            if (in_array($basename, $this->requiredScormFiles)) {
-                $foundRequired++;
-            }
-
-            // Check for optional SCORM indicator files
-            if (in_array($basename, $this->optionalScormFiles)) {
-                $foundOptional++;
-            }
-        }
-
-        $zip->close();
-
-        // Must have imsmanifest.xml at minimum
-        if ($foundRequired === 0) {
-            $errorStore->addError('scorm', 'Invalid SCORM package: missing imsmanifest.xml file.');
-            return false;
-        }
-
-        // Additional validation: check if imsmanifest.xml contains SCORM-specific content
-        if (!$this->validateManifestContent($tempFile, $errorStore)) {
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * Validate the content of imsmanifest.xml to ensure it's SCORM
-     *
-     * @param TempFile $tempFile
-     * @param ErrorStore $errorStore
-     * @return bool
-     */
-    protected function validateManifestContent(TempFile $tempFile, ErrorStore $errorStore)
-    {
-        $zipPath = $tempFile->getTempPath();
-        $zip = new ZipArchive();
-        
         if ($zip->open($zipPath) !== true) {
-            $errorStore->addError('scorm', 'Could not open zip file for manifest validation.');
+            $errorStore->addError('scorm', 'Could not open zip file.'); // @translate
             return false;
         }
-
-        $manifestContent = $zip->getFromName('imsmanifest.xml');
+        $hasManifest = false;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            if (basename((string) $zip->getNameIndex($i)) === 'imsmanifest.xml') {
+                $hasManifest = true;
+                break;
+            }
+        }
+        $manifestContent = $hasManifest ? $zip->getFromName('imsmanifest.xml') : false;
         $zip->close();
 
+        if (!$hasManifest) {
+            $errorStore->addError('scorm', 'Invalid SCORM package: missing imsmanifest.xml file.'); // @translate
+            return false;
+        }
         if ($manifestContent === false) {
-            $errorStore->addError('scorm', 'Could not read imsmanifest.xml content.');
+            $errorStore->addError('scorm', 'Could not read imsmanifest.xml content.'); // @translate
             return false;
         }
 
-        // Check for SCORM-specific XML elements
-        $scormIndicators = [
-            'adlcp:',
-            'schemaversion',
-            'scorm',
-            'sco',
-            'asset'
-        ];
+        return $this->validateManifestContent($manifestContent, $errorStore);
+    }
 
-        $foundIndicators = 0;
-        foreach ($scormIndicators as $indicator) {
+    /**
+     * Accept a manifest that mentions SCORM, or that at least has the IMS
+     * content packaging structure.
+     */
+    private function validateManifestContent(string $manifestContent, ErrorStore $errorStore): bool
+    {
+        foreach (self::SCORM_INDICATORS as $indicator) {
             if (stripos($manifestContent, $indicator) !== false) {
-                $foundIndicators++;
+                return true;
             }
         }
 
-        // For testing purposes, we'll accept any manifest file with imsmanifest.xml
-        // that has at least one SCORM indicator
-        if ($foundIndicators === 0) {
-            // Check if it's at least a valid XML
-            libxml_use_internal_errors(true);
-            $xml = simplexml_load_string($manifestContent);
-            libxml_clear_errors();
-
-            if ($xml === false) {
-                $errorStore->addError('scorm', 'Invalid XML in imsmanifest.xml file.');
-                return false;
-            }
-
-            // Check for basic manifest structure
-            if (!isset($xml->metadata) || !isset($xml->organizations) || !isset($xml->resources)) {
-                $errorStore->addError('scorm', 'Missing required manifest elements.');
-                return false;
-            }
+        $xml = $this->loadXml($manifestContent);
+        if ($xml === null) {
+            $errorStore->addError('scorm', 'Invalid XML in imsmanifest.xml file.'); // @translate
+            return false;
         }
-
+        if (!isset($xml->metadata) || !isset($xml->organizations) || !isset($xml->resources)) {
+            $errorStore->addError('scorm', 'Missing required manifest elements.'); // @translate
+            return false;
+        }
         return true;
     }
 
     /**
-     * Extract SCORM package contents to a directory
+     * Generate an unguessable name for a new extraction directory.
      *
-     * @param TempFile $tempFile
-     * @param string $extractionDir Directory name within files/original
-     * @param ErrorStore $errorStore
-     * @return string|false Path to extracted directory or false on failure
+     * Extracted files are served without Omeka's access control, so the name
+     * must not be predictable from the upload time.
      */
-    public function extractScormPackage(TempFile $tempFile, $extractionDir, ErrorStore $errorStore)
+    public function createExtractionDirectoryName(): string
+    {
+        return self::DIRECTORY_PREFIX . bin2hex(random_bytes(16));
+    }
+
+    /**
+     * Whether a stored extraction directory name is safe to use in paths and URLs.
+     */
+    public function isValidExtractionDirectoryName(string $name): bool
+    {
+        return (bool) preg_match(self::DIRECTORY_NAME_PATTERN, $name) && strpos($name, '..') === false;
+    }
+
+    /**
+     * Extract a SCORM package into a new directory below zips/original.
+     *
+     * @return string|false Absolute path of the extracted directory, whose
+     *   basename may differ from $extractionDir when that name is taken.
+     */
+    public function extractScormPackage(TempFile $tempFile, string $extractionDir, ErrorStore $errorStore)
     {
         $zipPath = $tempFile->getTempPath();
-        
-        if (!file_exists($zipPath)) {
-            $errorStore->addError('scorm', 'Source zip file does not exist.');
+        if (!is_file($zipPath)) {
+            $errorStore->addError('scorm', 'Source zip file does not exist.'); // @translate
             return false;
         }
-
-        // Create extraction path
-        $extractPath = $this->basePath . '/original/' . $extractionDir;
-        
-        // Ensure the directory doesn't already exist
-        if (file_exists($extractPath)) {
-            $extractPath = $this->generateUniqueDirectory($extractPath);
-        }
-
-        // Create directory with proper permissions
-        if (!$this->createDirectory($extractPath, $errorStore)) {
+        if (!$this->isValidExtractionDirectoryName($extractionDir)) {
+            $errorStore->addError('scorm', 'Invalid extraction directory name.'); // @translate
             return false;
         }
 
         $zip = new ZipArchive();
-        $result = $zip->open($zipPath);
-
-        if ($result !== true) {
-            $errorStore->addError('scorm', 'Could not open zip file for extraction. Error code: ' . $result);
+        if ($zip->open($zipPath) !== true) {
+            $errorStore->addError('scorm', 'Could not open zip file for extraction.'); // @translate
             return false;
         }
 
-        // Extract with security checks
-        if (!$this->secureExtraction($zip, $extractPath, $errorStore)) {
+        $extractPath = $this->generateUniqueDirectory($this->basePath . '/original/' . $extractionDir);
+        if (!$this->createDirectory($extractPath)) {
             $zip->close();
-            $this->cleanupDirectory($extractPath);
+            $errorStore->addError('scorm', 'Could not create extraction directory.'); // @translate
             return false;
         }
 
+        $extracted = $this->checkArchiveLimits($zip, $errorStore)
+            && $this->secureExtraction($zip, $extractPath, $errorStore);
         $zip->close();
 
+        if (!$extracted) {
+            $this->removeDirectory($extractPath);
+            return false;
+        }
         return $extractPath;
     }
 
     /**
-     * Perform secure extraction to prevent directory traversal attacks
-     *
-     * @param ZipArchive $zip
-     * @param string $extractPath
-     * @param ErrorStore $errorStore
-     * @return bool
+     * Reject archives whose declared size or member count exceeds the limits.
      */
-    protected function secureExtraction(ZipArchive $zip, $extractPath, ErrorStore $errorStore)
+    private function checkArchiveLimits(ZipArchive $zip, ErrorStore $errorStore): bool
     {
-        if (!$extractPath = realpath($extractPath)) {
-            $errorStore->addError('scorm', 'Invalid extraction path');
+        if ($zip->numFiles > $this->maxEntries) {
+            $errorStore->addError('scorm', 'The package contains too many files.'); // @translate
             return false;
         }
-        
-        // Ensure extraction directory is writable
-        if (!is_writable($extractPath)) {
-            if (!chmod($extractPath, 0777)) {
-                $errorStore->addError('scorm', 'Extraction directory is not writable: ' . $extractPath);
+        $total = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            $total += is_array($stat) ? (int) $stat['size'] : 0;
+            if ($total > $this->maxUncompressedBytes) {
+                $errorStore->addError('scorm', 'The uncompressed package is too large.'); // @translate
                 return false;
             }
         }
-        
+        return true;
+    }
+
+    /**
+     * Extract members one by one, refusing paths that leave the target
+     * directory and skipping hidden and server-executable files.
+     */
+    private function secureExtraction(ZipArchive $zip, string $extractPath, ErrorStore $errorStore): bool
+    {
+        $root = realpath($extractPath);
+        if ($root === false) {
+            $errorStore->addError('scorm', 'Invalid extraction path.'); // @translate
+            return false;
+        }
+
+        $written = 0;
         for ($i = 0; $i < $zip->numFiles; $i++) {
-            $filename = $zip->getNameIndex($i);
-            
-            // Security check: prevent directory traversal
-            if (strpos($filename, '..') !== false || strpos($filename, '/..') !== false) {
-                $errorStore->addError('scorm', 'Security violation: attempted directory traversal in zip file.');
+            $relativePath = $this->normalizeMemberPath((string) $zip->getNameIndex($i));
+            if ($relativePath === null) {
+                $errorStore->addError(
+                    'scorm',
+                    'Security violation: attempted directory traversal in zip file.' // @translate
+                );
                 return false;
             }
-
-            // Skip directories and hidden files
-            if (substr($filename, -1) === '/' || substr(basename($filename), 0, 1) === '.') {
+            if ($relativePath === '' || substr($relativePath, -1) === '/' || $this->isSkippedMember($relativePath)) {
                 continue;
             }
 
-            $targetPath = $extractPath . DIRECTORY_SEPARATOR . $filename;
+            $targetPath = $root . '/' . $relativePath;
             $targetDir = dirname($targetPath);
-
-            // Ensure target directory exists with proper permissions
-            if (!is_dir($targetDir)) {
-                if (!mkdir($targetDir, 0777, true)) {
-                    $errorStore->addError('scorm', 'Could not create directory: ' . $targetDir);
-                    return false;
-                }
-                chmod($targetDir, 0777);
-            } elseif (!is_writable($targetDir)) {
-                if (!chmod($targetDir, 0777)) {
-                    $errorStore->addError('scorm', 'Directory is not writable: ' . $targetDir);
-                    return false;
-                }
-            }
-
-            // Verify the target path is within our extraction directory
-            if (!$realTargetDir = realpath($targetDir)) {
-                $errorStore->addError('scorm', 'Could not resolve target directory path');
+            if (!is_dir($targetDir) && !$this->createDirectory($targetDir)) {
+                $errorStore->addError('scorm', 'Could not create a package directory.'); // @translate
                 return false;
             }
-            if (strpos($realTargetDir, $extractPath) !== 0) {
-                $errorStore->addError('scorm', 'Security violation: attempted to extract outside target directory.');
+            $realTargetDir = realpath($targetDir);
+            if ($realTargetDir === false
+                || ($realTargetDir !== $root && strpos($realTargetDir, $root . '/') !== 0)
+                || is_link($targetPath)
+            ) {
+                $errorStore->addError(
+                    'scorm',
+                    'Security violation: attempted to extract outside target directory.' // @translate
+                );
                 return false;
             }
 
-            // Extract the file
-            $fileContent = $zip->getFromIndex($i);
-            if ($fileContent === false) {
-                $errorStore->addError('scorm', 'Could not read file from zip: ' . $filename);
+            $copied = $this->copyMember($zip, $i, $targetPath, $this->maxUncompressedBytes - $written);
+            if ($copied === null) {
+                $errorStore->addError('scorm', 'Could not extract a file from the package.'); // @translate
                 return false;
             }
-
-            if (file_put_contents($targetPath, $fileContent) === false) {
-                $errorStore->addError('scorm', 'Could not write extracted file: ' . $targetPath);
+            $written += $copied;
+            if ($written > $this->maxUncompressedBytes) {
+                $errorStore->addError('scorm', 'The uncompressed package is too large.'); // @translate
                 return false;
             }
-            
-            // Set file permissions
-            chmod($targetPath, 0666);
         }
-
         return true;
     }
 
     /**
-     * Create directory with proper permissions
-     *
-     * @param string $path
-     * @param ErrorStore $errorStore
-     * @return bool
+     * Return a member path relative to the package root, or null when it is
+     * absolute or contains a parent-directory segment.
      */
-    protected function createDirectory($path, ErrorStore $errorStore)
+    private function normalizeMemberPath(string $name): ?string
     {
-        // If directory already exists, ensure it's writable
-        if (is_dir($path)) {
-            if (!is_writable($path)) {
-                if (!chmod($path, 0777)) {
-                    $errorStore->addError('scorm', 'Directory exists but is not writable: ' . $path);
-                    return false;
-                }
+        $name = str_replace('\\', '/', $name);
+        if (strpos($name, "\0") !== false || preg_match('#^(/|[A-Za-z]:)#', $name)) {
+            return null;
+        }
+        $segments = [];
+        foreach (explode('/', $name) as $segment) {
+            if ($segment === '..') {
+                return null;
             }
+            if ($segment !== '' && $segment !== '.') {
+                $segments[] = $segment;
+            }
+        }
+        return implode('/', $segments) . (substr($name, -1) === '/' && $segments ? '/' : '');
+    }
+
+    private function isSkippedMember(string $relativePath): bool
+    {
+        foreach (explode('/', $relativePath) as $segment) {
+            // Hidden files, macOS resource forks and VCS metadata.
+            if ($segment[0] === '.' || $segment === '__MACOSX') {
+                return true;
+            }
+        }
+        return (bool) preg_match(self::BLOCKED_EXTENSIONS_PATTERN, $relativePath);
+    }
+
+    /**
+     * Stream one member to disk without loading it in memory.
+     *
+     * @return int|null Bytes written, or null on failure or when more than
+     *   $remaining bytes would be written.
+     */
+    private function copyMember(ZipArchive $zip, int $index, string $targetPath, int $remaining): ?int
+    {
+        $source = $zip->getStreamIndex($index);
+        if ($source === false) {
+            return null;
+        }
+        $target = fopen($targetPath, 'xb');
+        if ($target === false) {
+            fclose($source);
+            return null;
+        }
+        $copied = stream_copy_to_stream($source, $target, $remaining + 1);
+        fclose($source);
+        fclose($target);
+        if ($copied === false || $copied > $remaining) {
+            return null;
+        }
+        chmod($targetPath, self::FILE_MODE);
+        return $copied;
+    }
+
+    private function createDirectory(string $path): bool
+    {
+        if (is_dir($path)) {
             return true;
         }
-        
-        // Try to create the directory with full permissions
-        if (!mkdir($path, 0777, true)) {
-            $errorStore->addError('scorm', 'Could not create extraction directory: ' . $path);
-            return false;
-        }
-
-        // Double-check the directory was created with correct permissions
-        if (!chmod($path, 0777)) {
-            $errorStore->addError('scorm', 'Could not set directory permissions: ' . $path);
-            return false;
-        }
-
-        return true;
+        // Concurrent extractions may create the same parent directory.
+        return @mkdir($path, self::DIRECTORY_MODE, true) || is_dir($path);
     }
 
-    /**
-     * Generate a unique directory name if the target already exists
-     *
-     * @param string $basePath
-     * @return string
-     */
-    protected function generateUniqueDirectory($basePath)
+    private function generateUniqueDirectory(string $basePath): string
     {
         $counter = 1;
         $newPath = $basePath;
-
         while (file_exists($newPath)) {
-            $newPath = $basePath . '_' . $counter;
-            $counter++;
+            $newPath = $basePath . '_' . $counter++;
         }
-
         return $newPath;
     }
 
     /**
-     * Clean up directory in case of extraction failure
-     *
-     * @param string $path
+     * Absolute path of an extraction directory, or null for an unsafe name.
      */
-    protected function cleanupDirectory($path)
+    public function getExtractionPath(string $extractionDir): ?string
     {
-        if (is_dir($path)) {
-            $this->removeDirectory($path);
-        }
+        return $this->isValidExtractionDirectoryName($extractionDir)
+            ? $this->basePath . '/original/' . $extractionDir
+            : null;
     }
 
     /**
-     * Recursively remove directory and its contents
-     *
-     * @param string $dir
+     * Delete an extracted package. Unsafe names are refused.
      */
-    protected function removeDirectory($dir)
+    public function deleteExtractedPackage(string $extractionDir): bool
     {
-        if (!is_dir($dir)) {
-            return;
+        $path = $this->getExtractionPath($extractionDir);
+        if ($path === null || is_link($path) || !is_dir($path)) {
+            return false;
         }
+        return $this->removeDirectory($path);
+    }
 
-        $files = array_diff(scandir($dir), ['.', '..']);
-        foreach ($files as $file) {
+    /**
+     * Remove a directory tree without following symbolic links.
+     */
+    private function removeDirectory(string $dir): bool
+    {
+        if (is_link($dir) || !is_dir($dir)) {
+            return false;
+        }
+        $removed = true;
+        foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $file) {
             $path = $dir . '/' . $file;
-            if (is_dir($path)) {
-                $this->removeDirectory($path);
+            if (is_dir($path) && !is_link($path)) {
+                $removed = $this->removeDirectory($path) && $removed;
             } else {
-                unlink($path);
+                $removed = unlink($path) && $removed;
             }
         }
-        rmdir($dir);
+        return rmdir($dir) && $removed;
     }
 
     /**
-     * Get SCORM package information from extracted directory
+     * Public URI of a package's launch file, or null when it cannot be served.
+     */
+    public function getLaunchUri(string $extractionDir, string $entryPoint = ''): ?string
+    {
+        if (!$this->isValidExtractionDirectoryName($extractionDir)) {
+            return null;
+        }
+        $launchPath = $this->encodeEntryPoint($entryPoint) ?? 'index.html';
+        return $this->store->getUri(self::STORAGE_PREFIX . '/' . $extractionDir . '/' . $launchPath);
+    }
+
+    /**
+     * URL-encode a relative manifest href, or return null when it is empty,
+     * absolute or escapes the package directory.
+     */
+    private function encodeEntryPoint(string $entryPoint): ?string
+    {
+        $entryPoint = trim($entryPoint);
+        if ($entryPoint === '' || preg_match('#^([A-Za-z][A-Za-z0-9+.-]*:|/|\\\\)#', $entryPoint)) {
+            return null;
+        }
+        $parts = preg_split('/(?=[?#])/', $entryPoint, 2);
+        $path = rawurldecode($parts[0]);
+        $suffix = $parts[1] ?? '';
+        $normalized = $this->normalizeMemberPath($path);
+        if ($normalized === null || $normalized === '') {
+            return null;
+        }
+        $encoded = implode('/', array_map('rawurlencode', explode('/', $normalized)));
+        // Keep the query string or fragment, limited to valid URL characters.
+        return $encoded . preg_replace('/[^A-Za-z0-9\-._~!$&\'()*+,;=:@\/?#%]/', '', $suffix);
+    }
+
+    /**
+     * Read title, description, schema version and launch file from the manifest.
      *
-     * @param string $extractedPath
      * @return array|false
      */
-    public function getScormInfo($extractedPath)
+    public function getScormInfo(string $extractedPath)
     {
         $manifestPath = $extractedPath . '/imsmanifest.xml';
-        
-        if (!file_exists($manifestPath)) {
+        if (!is_file($manifestPath)) {
+            return false;
+        }
+        $xml = $this->loadXml((string) file_get_contents($manifestPath));
+        if ($xml === null) {
             return false;
         }
 
-        // Suppress XML errors and handle them internally
-        libxml_use_internal_errors(true);
-        $xml = simplexml_load_file($manifestPath);
-        libxml_clear_errors(); // Clear errors after attempting to load
-
-        if ($xml === false) {
-            return false;
-        }
-
-        // Extract basic SCORM information
         $info = [
             'title' => '',
             'description' => '',
             'version' => '',
             'schemaversion' => '',
-            'entry_point' => ''
+            'entry_point' => '',
         ];
 
-        // Get title and description from metadata
         if (isset($xml->metadata->lom->general->title->langstring)) {
             $info['title'] = (string) $xml->metadata->lom->general->title->langstring;
         }
-
-        if (isset($xml->organizations->organization->title)) {
-            $info['title'] = (string) $xml->organizations->organization->title;
+        $organization = $this->getDefaultOrganization($xml);
+        if ($organization !== null && isset($organization->title)) {
+            $info['title'] = (string) $organization->title;
         }
-
         if (isset($xml->metadata->lom->general->description->langstring)) {
             $info['description'] = (string) $xml->metadata->lom->general->description->langstring;
         }
-
-        // Get schema version
         if (isset($xml->metadata->schemaversion)) {
             $info['schemaversion'] = (string) $xml->metadata->schemaversion;
         }
-
-        // Find entry point (launch file)
-        if (isset($xml->organizations->organization->item)) {
-            foreach ($xml->organizations->organization->item as $item) {
-                if (isset($item['identifierref'])) {
-                    $resourceId = (string) $item['identifierref'];
-                    
-                    // Find corresponding resource
-                    if (isset($xml->resources->resource)) {
-                        foreach ($xml->resources->resource as $resource) {
-                            if ((string) $resource['identifier'] === $resourceId) {
-                                $info['entry_point'] = (string) $resource['href'];
-                                break;
-                            }
-                        }
-                    }
-                    break;
-                }
-            }
+        if ($organization !== null) {
+            $info['entry_point'] = $this->findEntryPoint($xml, $organization);
         }
 
         return $info;
+    }
+
+    private function getDefaultOrganization(SimpleXMLElement $xml): ?SimpleXMLElement
+    {
+        if (!isset($xml->organizations->organization)) {
+            return null;
+        }
+        $default = (string) $xml->organizations['default'];
+        foreach ($xml->organizations->organization as $organization) {
+            if ($default === '' || (string) $organization['identifier'] === $default) {
+                return $organization;
+            }
+        }
+        return $xml->organizations->organization[0];
+    }
+
+    /**
+     * Find the href of the first item, in document order, that references a
+     * resource with a launch file.
+     */
+    private function findEntryPoint(SimpleXMLElement $xml, SimpleXMLElement $parent): string
+    {
+        foreach ($parent->item as $item) {
+            $resourceId = (string) $item['identifierref'];
+            if ($resourceId !== '' && isset($xml->resources->resource)) {
+                foreach ($xml->resources->resource as $resource) {
+                    if ((string) $resource['identifier'] === $resourceId && (string) $resource['href'] !== '') {
+                        return (string) $resource['href'];
+                    }
+                }
+            }
+            $nested = $this->findEntryPoint($xml, $item);
+            if ($nested !== '') {
+                return $nested;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Parse XML without network access, keeping libxml's error state intact.
+     */
+    private function loadXml(string $content): ?SimpleXMLElement
+    {
+        if (trim($content) === '') {
+            return null;
+        }
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $xml = simplexml_load_string($content, SimpleXMLElement::class, LIBXML_NONET);
+            return $xml === false ? null : $xml;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
     }
 }

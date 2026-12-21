@@ -1,25 +1,157 @@
 msgid ""
 msgstr ""
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-19 13:00+0000\n"
+"POT-Creation-Date: 2026-12-20 19:21+0000\n"
 "Language: es\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/Media/Ingester/LearningObject.php:68
+#: src/Media/Renderer/LearningObject.php:31
+msgid "No learning object data available."
+msgstr "No hay datos del objeto de aprendizaje disponibles."
+
+#: view/common/scorm-package.phtml:14
+msgid "SCORM Learning Object"
+msgstr "Objeto de aprendizaje SCORM"
+
+#: view/common/scorm-package.phtml:32
+msgid "Launch SCORM package in a new window"
+msgstr "Abrir el paquete SCORM en una ventana nueva"
+
+#: view/common/scorm-package.phtml:33
+msgid "Launch SCORM Package"
+msgstr "Abrir paquete SCORM"
+
+#: view/common/scorm-package.phtml:43
+msgid "Download the original SCORM package file"
+msgstr "Descargar el archivo original del paquete SCORM"
+
+#: view/common/scorm-package.phtml:44
+msgid "Download Package"
+msgstr "Descargar paquete"
+
+#: view/common/scorm-package.phtml:55
+#, php-format
+msgid "SCORM version: %s"
+msgstr "Versión de SCORM: %s"
+
+#: view/common/scorm-package.phtml:64
+#, php-format
+msgid "File size: %s"
+msgstr "Tamaño del archivo: %s"
+
+#: view/common/scorm-package.phtml:73
+#, php-format
+msgid "Type: %s"
+msgstr "Tipo: %s"
+
+#: view/common/scorm-package.phtml:81
+msgid "SCORM package files are not available."
+msgstr "Los archivos del paquete SCORM no están disponibles."
+
+#: Module.php:30
+msgid "Learning Object Adapter module installed."
+msgstr "Módulo Learning Object Adapter instalado."
+
+#: Module.php:36
+msgid "Learning Object Adapter module uninstalled."
+msgstr "Módulo Learning Object Adapter desinstalado."
+
+#: src/Service/ScormPackageManager.php:65
+msgid "Uploaded file does not exist."
+msgstr "El archivo subido no existe."
+
+#: src/Service/ScormPackageManager.php:71
+msgid "Could not open zip file."
+msgstr "No se pudo abrir el archivo ZIP."
+
+#: src/Service/ScormPackageManager.php:85
+msgid "Invalid SCORM package: missing imsmanifest.xml file."
+msgstr "Paquete SCORM no válido: falta el archivo imsmanifest.xml."
+
+#: src/Service/ScormPackageManager.php:89
+msgid "Could not read imsmanifest.xml content."
+msgstr "No se pudo leer el contenido de imsmanifest.xml."
+
+#: src/Service/ScormPackageManager.php:110
+msgid "Invalid XML in imsmanifest.xml file."
+msgstr "XML no válido en el archivo imsmanifest.xml."
+
+#: src/Service/ScormPackageManager.php:114
+msgid "Missing required manifest elements."
+msgstr "Faltan elementos obligatorios del manifiesto."
+
+#: src/Service/ScormPackageManager.php:149
+msgid "Source zip file does not exist."
+msgstr "El archivo ZIP de origen no existe."
+
+#: src/Service/ScormPackageManager.php:153
+msgid "Invalid extraction directory name."
+msgstr "Nombre de directorio de extracción no válido."
+
+#: src/Service/ScormPackageManager.php:159
+msgid "Could not open zip file for extraction."
+msgstr "No se pudo abrir el archivo ZIP para extraerlo."
+
+#: src/Service/ScormPackageManager.php:166
+msgid "Could not create extraction directory."
+msgstr "No se pudo crear el directorio de extracción."
+
+#: src/Service/ScormPackageManager.php:187
+msgid "The package contains too many files."
+msgstr "El paquete contiene demasiados archivos."
+
+#: src/Service/ScormPackageManager.php:195
+#: src/Service/ScormPackageManager.php:253
+msgid "The uncompressed package is too large."
+msgstr "El paquete descomprimido es demasiado grande."
+
+#: src/Service/ScormPackageManager.php:210
+msgid "Invalid extraction path."
+msgstr "Ruta de extracción no válida."
+
+#: src/Service/ScormPackageManager.php:220
+msgid "Security violation: attempted directory traversal in zip file."
+msgstr "Infracción de seguridad: el archivo ZIP intenta salir del directorio de destino."
+
+#: src/Service/ScormPackageManager.php:231
+msgid "Could not create a package directory."
+msgstr "No se pudo crear un directorio del paquete."
+
+#: src/Service/ScormPackageManager.php:241
+msgid "Security violation: attempted to extract outside target directory."
+msgstr "Infracción de seguridad: se intentó extraer fuera del directorio de destino."
+
+#: src/Service/ScormPackageManager.php:248
+msgid "Could not extract a file from the package."
+msgstr "No se pudo extraer un archivo del paquete."
+
+#: src/Media/Ingester/LearningObject.php:34
 msgid "Learning Object (Zip)"
 msgstr "Objeto de aprendizaje (ZIP)"
 
-#: src/Media/Ingester/LearningObject.php:78
+#: src/Media/Ingester/LearningObject.php:39
 msgid "Ingest a SCORM ZIP package by upload or URL."
 msgstr "Incorpore un paquete ZIP SCORM subiéndolo o desde una URL."
 
-#: src/Media/Ingester/LearningObject.php:130
+#: src/Media/Ingester/LearningObject.php:74
 msgid "Provide an HTTP(S) URL without credentials or a file index."
 msgstr "Indique una URL HTTP(S) sin credenciales ni índice de archivo."
 
-#: src/Media/Ingester/LearningObject.php:203
+#: src/Media/Ingester/LearningObject.php:110
+msgid "No files were uploaded"
+msgstr "No se ha subido ningún archivo"
+
+#: src/Media/Ingester/LearningObject.php:114
+msgid "No file index was specified"
+msgstr "No se ha indicado el índice del archivo"
+
+#: src/Media/Ingester/LearningObject.php:120
+msgid "No file uploaded for the specified index"
+msgstr "No hay ningún archivo subido para el índice indicado"
+
+#: src/Media/Ingester/LearningObject.php:150
 msgid ""
 "Open this project in eXeLearning 4.x and export it as a SCORM ZIP before "
 "importing it."
@@ -27,14 +159,14 @@ msgstr ""
 "Abra este proyecto en eXeLearning 4.x y expórtelo como ZIP SCORM antes de "
 "importarlo."
 
-#: src/Media/Ingester/LearningObject.php:226
+#: src/Media/Ingester/LearningObject.php:173
 msgid "Only SCORM ZIP files are supported."
 msgstr "Solo se admiten archivos ZIP SCORM."
 
-#: src/Media/Ingester/LearningObject.php:284
+#: src/Media/Ingester/LearningObject.php:252
 msgid "Learning Object Zip File"
 msgstr "Archivo ZIP del objeto de aprendizaje"
 
-#: src/Media/Ingester/LearningObject.php:285
+#: src/Media/Ingester/LearningObject.php:253
 msgid "Upload a SCORM ZIP file."
 msgstr "Suba un archivo ZIP SCORM."

@@ -10,14 +10,25 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+
+concurrency:
+  group: playground-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   preview:
+    # Fork pull requests get a read-only token and cannot be commented on.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The ZIP is pinned to the PR head commit: Playground caches add-ons by
       # download URL, so a branch ZIP would keep serving an old copy.
